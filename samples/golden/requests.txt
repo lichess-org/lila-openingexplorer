@@ -53,3 +53,18 @@
 /lichess?recentGames=0&variant=threeCheck&topGames=0&speeds=bullet%2Cblitz%2Crapid&fen=rnbqkbnr%2Fpppppppp%2F8%2F8%2F4P3%2F8%2FPPPP1PPP%2FRNBQKBNR%20b%20KQkq%20-%200%201%20%2B0%2B0&ratings=1000%2C1200
 # pgn_200
 /masters/pgn/X08vNMbe
+# broadcasts_games
+/broadcasts?play=e2e4%2Cc7c5&moves=3
+/broadcasts?play=e2e4%2Ce7e5%2Cg1f3%2Cb8c6%2Cf1b5%2Ca7a6%2Cb5a4%2Cg8f6%2Ce1h1%2Cf8e7%2Cf1e1%2Cb7b5%2Ca4b3%2Cd7d6%2Cc2c3%2Ce8h8%2Ch2h3&moves=3
+# broadcasts_filters
+/broadcasts?play=d2d4&speeds=blitz%2Crapid&ratings=2200%2C2500&since=2026-09&moves=4
+# broadcasts_single
+/broadcasts?play=d2d4%2Cg8f6%2Cc2c4%2Ce7e6%2Cg1f3%2Cd7d5%2Cb1c3%2Cc7c6%2Cc1g5%2Ch7h6
+# broadcasts_chess960
+/broadcasts?variant=chess960&fen=rbbnkrnq/pppppppp/8/8/8/8/PPPPPPPP/RBBNKRNQ%20w%20KQkq%20-%200%201&moves=3
+# broadcasts_history
+/broadcasts?history=yes&play=e2e4&moves=0&topGames=0&recentGames=0
+# broadcasts_pgn_200
+/broadcasts/pgn/Bl000000
+# broadcasts_pgn_404
+/broadcasts/pgn/zzzzzzzz

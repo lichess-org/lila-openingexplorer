@@ -33,8 +33,14 @@ paths:
   /player:
     $ref: "./tags/openingexplorer/player.yaml"
 
+  /broadcasts:
+    $ref: "./tags/openingexplorer/broadcasts.yaml"
+
   /masters/pgn/{gameId}:
     $ref: "./tags/openingexplorer/masters-pgn-gameId.yaml"
+
+  /broadcasts/pgn/{gameId}:
+    $ref: "./tags/openingexplorer/broadcasts-pgn-gameId.yaml"
 
 components:
   securitySchemes:

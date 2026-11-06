@@ -113,7 +113,7 @@ impl Metrics {
                 self.blacklisted_games.get(),
             );
         }
-        if kind == Kind::Masters {
+        if kind != Kind::Lichess {
             out.counter(
                 "pgn_requests_total",
                 "Requests for the PGN of a game.",

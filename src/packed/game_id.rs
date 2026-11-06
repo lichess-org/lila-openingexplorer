@@ -13,6 +13,16 @@ impl GameId {
     /// Number of valid game ids (8 base 62 digits).
     pub const COUNT: u64 = 62_u64.pow(8);
 
+    /// The game id with the number `n` (the numeric value of its base 62
+    /// digits, least significant first), if valid.
+    pub fn new(n: u64) -> Option<GameId> {
+        (n < GameId::COUNT).then_some(GameId(n))
+    }
+
+    pub fn get(self) -> u64 {
+        self.0
+    }
+
     pub fn to_bytes(self) -> [u8; Self::SIZE] {
         let mut bytes = [0u8; Self::SIZE];
         self.pack(&mut &mut bytes[..]);

@@ -35,7 +35,7 @@ use crate::{
         listen,
         metrics::Metrics,
         openings::{self, Openings},
-        pgn::masters_pgn,
+        pgn::event_pgn,
         query::{
             LichessQuery, MastersQuery, Play, PlayError, PlayPosition, Source, SourceParam, source,
         },
@@ -52,6 +52,9 @@ use crate::{
 pub enum Kind {
     Lichess,
     Masters,
+    /// Broadcast games, with the queries and responses of lichess games
+    /// (speeds, ratings, recent and top games, history), plus event tags.
+    Broadcasts,
 }
 
 impl Kind {
@@ -59,6 +62,7 @@ impl Kind {
         match self {
             Kind::Lichess => "lichess",
             Kind::Masters => "masters",
+            Kind::Broadcasts => "broadcasts",
         }
     }
 }
@@ -68,12 +72,13 @@ impl Kind {
 enum ExploreQuery {
     Lichess(LichessQuery),
     Masters(MastersQuery),
+    Broadcasts(LichessQuery),
 }
 
 impl ExploreQuery {
     fn play(&self) -> &Play {
         match self {
-            ExploreQuery::Lichess(query) => &query.play,
+            ExploreQuery::Lichess(query) | ExploreQuery::Broadcasts(query) => &query.play,
             ExploreQuery::Masters(query) => &query.play,
         }
     }
@@ -340,7 +345,7 @@ impl AppState {
         refs: &[GameRef],
         games: &[Option<Vec<u8>>],
         offset: usize,
-        masters: bool,
+        kind: Kind,
     ) -> Vec<ExplorerGameWithUci> {
         refs.iter()
             .zip(&games[offset..])
@@ -349,14 +354,20 @@ impl AppState {
                     let (id, game) = unpack_game_value(game);
                     ExplorerGameWithUci {
                         uci: game_ref.m.unpack(),
-                        game: ExplorerGame::new(id, &game, masters),
+                        game: ExplorerGame::new(id, &game, kind),
                     }
                 })
             })
             .collect()
     }
 
-    fn lichess(&self, query: &LichessQuery, play: PlayPosition) -> Result<Bytes, rocksdb::Error> {
+    /// A lichess (or broadcasts) response.
+    fn lichess(
+        &self,
+        query: &LichessQuery,
+        play: PlayPosition,
+        kind: Kind,
+    ) -> Result<Bytes, rocksdb::Error> {
         let PlayPosition { pos, opening } = play;
         let entry = self.entry(&pos)?;
         let bytes: &[u8] = entry.as_deref().unwrap_or(&[]);
@@ -370,7 +381,7 @@ impl AppState {
         ids.extend(prepared.top_games.iter().map(|g| g.id));
         let mut games = self.load_games(&ids, &self.metrics.response_games_loaded)?;
         self.hide_blacklisted(&mut games);
-        attach_single_games(&mut moves, &games, false);
+        attach_single_games(&mut moves, &games, kind);
 
         let response = ExplorerResponse {
             total: Stats::from(&prepared.total),
@@ -379,13 +390,13 @@ impl AppState {
                 &prepared.recent_games,
                 &games,
                 recent_offset,
-                false,
+                kind,
             )),
             top_games: Some(Self::with_uci(
                 &prepared.top_games,
                 &games,
                 top_offset,
-                false,
+                kind,
             )),
             opening,
             history: prepared.history.map(|history| {
@@ -419,7 +430,7 @@ impl AppState {
         let candidates_offset = ids.len();
         ids.extend(prepared.candidates.iter().map(|g| g.id));
         let games = self.load_games(&ids, &self.metrics.response_games_loaded)?;
-        attach_single_games(&mut moves, &games, true);
+        attach_single_games(&mut moves, &games, Kind::Masters);
 
         // Rank the candidates by their actual ratings.
         let mut top_games: Vec<(i32, usize)> = prepared
@@ -453,7 +464,7 @@ impl AppState {
                     unpack_game_value(games[candidates_offset + i].as_deref().expect("loaded"));
                 ExplorerGameWithUci {
                     uci: game_ref.m.unpack(),
-                    game: ExplorerGame::new(id, &game, true),
+                    game: ExplorerGame::new(id, &game, Kind::Masters),
                 }
             })
             .collect();
@@ -473,17 +484,25 @@ impl AppState {
 
     fn explore(&self, query: &ExploreQuery, play: PlayPosition) -> Result<Bytes, rocksdb::Error> {
         match query {
-            ExploreQuery::Lichess(query) => self.lichess(query, play),
+            ExploreQuery::Lichess(query) => self.lichess(query, play, Kind::Lichess),
             ExploreQuery::Masters(query) => self.masters(query, play),
+            ExploreQuery::Broadcasts(query) => self.lichess(query, play, Kind::Broadcasts),
         }
     }
 
     fn pgn(&self, id: GameId) -> Result<String, Error> {
         self.metrics.pgn_requests.inc();
-        let index = self.db.game_index(id)?.ok_or(Error::NotFound)?;
+        let index = match self.config.kind {
+            // Broadcast games are numbered by their index.
+            Kind::Broadcasts => GameIndex::new(id.get()).ok_or(Error::NotFound)?,
+            Kind::Lichess | Kind::Masters => self.db.game_index(id)?.ok_or(Error::NotFound)?,
+        };
         let game = self.db.game(index)?.ok_or(Error::NotFound)?;
-        let (id, game) = unpack_game_value(&game);
-        masters_pgn(id, &game).map_err(|err| {
+        let (stored_id, game) = unpack_game_value(&game);
+        if stored_id != id {
+            return Err(Error::NotFound);
+        }
+        event_pgn((self.config.kind == Kind::Masters).then_some(id), &game).map_err(|err| {
             log::error!("not serving pgn of {id}: {err}");
             Error::NotFound
         })
@@ -511,14 +530,14 @@ impl Deref for Entry<'_> {
 fn attach_single_games(
     moves: &mut [(ExplorerMove, Option<usize>)],
     games: &[Option<Vec<u8>>],
-    masters: bool,
+    kind: Kind,
 ) {
     for (m, index) in moves {
         if let Some(i) = *index
             && let Some(game) = &games[i]
         {
             let (id, game) = unpack_game_value(game);
-            m.game = Some(ExplorerGame::new(id, &game, masters));
+            m.game = Some(ExplorerGame::new(id, &game, kind));
         }
     }
 }
@@ -553,6 +572,15 @@ async fn lichess(
 ) -> Result<Response, Error> {
     let query = parse_query(&state, query)?;
     explore(state, ExploreQuery::Lichess(query), source(source_param)).await
+}
+
+async fn broadcasts(
+    State(state): State<Shared>,
+    query: Result<Query<LichessQuery>, QueryRejection>,
+    source_param: Result<Query<SourceParam>, QueryRejection>,
+) -> Result<Response, Error> {
+    let query = parse_query(&state, query)?;
+    explore(state, ExploreQuery::Broadcasts(query), source(source_param)).await
 }
 
 async fn masters(
@@ -605,7 +633,7 @@ async fn explore(
         .expect("response"))
 }
 
-async fn masters_pgn_handler(
+async fn pgn_handler(
     State(state): State<Shared>,
     Path(id): Path<String>,
 ) -> Result<Response, Error> {
@@ -741,7 +769,10 @@ pub async fn serve(config: AppConfig, db: Database) -> Result<(), Box<dyn std::e
         Kind::Lichess => app.route("/lichess", get(lichess)),
         Kind::Masters => app
             .route("/masters", get(masters))
-            .route("/masters/pgn/{id}", get(masters_pgn_handler)),
+            .route("/masters/pgn/{id}", get(pgn_handler)),
+        Kind::Broadcasts => app
+            .route("/broadcasts", get(broadcasts))
+            .route("/broadcasts/pgn/{id}", get(pgn_handler)),
     };
     let app = app.with_state(Arc::clone(&state));
     let app = if state.config.cors {

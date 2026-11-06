@@ -1,0 +1,52 @@
+type: object
+
+properties:
+  id:
+    type: string
+    description: |
+      Id for `/broadcasts/pgn/{gameId}`. Changes when the database is
+      rebuilt: `gameUrl` is the stable reference.
+  winner:
+    oneOf:
+      - $ref: "./GameColor.yaml"
+      - type: "null"
+  speed:
+    $ref: "./Speed.yaml"
+    description: Speed, if it could be made out from the time control
+  white:
+    $ref: "./OpeningExplorerBroadcastsGamePlayer.yaml"
+  black:
+    $ref: "./OpeningExplorerBroadcastsGamePlayer.yaml"
+  year:
+    type: integer
+  month:
+    type: [string, "null"]
+    description: Month of the game, if known
+  event:
+    type: string
+    description: Event tag of the game, `?` if unknown
+  site:
+    type: string
+    description: Site tag of the game, `?` if unknown
+  round:
+    type: string
+    description: Round tag of the game, `?` if unknown
+  broadcastName:
+    type: string
+    description: Name of the broadcast
+  gameUrl:
+    type: string
+    description: The game in its broadcast on lichess.org
+
+required:
+  - id
+  - winner
+  - white
+  - black
+  - year
+  - month
+  - event
+  - site
+  - round
+  - broadcastName
+  - gameUrl

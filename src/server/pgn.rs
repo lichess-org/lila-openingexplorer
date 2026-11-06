@@ -13,7 +13,12 @@ fn escape(value: &str) -> String {
     value.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
-pub fn masters_pgn(id: GameId, game: &BorrowedLichessGame<'_>) -> Result<String, InvalidSetup> {
+/// Renders a masters game (with its lichess id) or a broadcast game (with
+/// its broadcast tags) as PGN.
+pub fn event_pgn(
+    id: Option<GameId>,
+    game: &BorrowedLichessGame<'_>,
+) -> Result<String, InvalidSetup> {
     let mut pgn = String::new();
     let event = game.event.as_ref();
     let _ = writeln!(
@@ -47,7 +52,23 @@ pub fn masters_pgn(id: GameId, game: &BorrowedLichessGame<'_>) -> Result<String,
                 .map_or("?".to_owned(), |r| i32::from(r).to_string())
         );
     }
-    let _ = writeln!(pgn, "[LichessId \"{id}\"]");
+    for (tag, player) in [
+        ("WhiteTitle", game.players.white),
+        ("BlackTitle", game.players.black),
+    ] {
+        if let Some(title) = player.title {
+            let _ = writeln!(pgn, "[{tag} \"{}\"]", escape(title));
+        }
+    }
+    if let Some(id) = id {
+        let _ = writeln!(pgn, "[LichessId \"{id}\"]");
+    }
+    if let Some(name) = event.and_then(|event| event.broadcast_name) {
+        let _ = writeln!(pgn, "[BroadcastName \"{}\"]", escape(name));
+    }
+    if let Some(url) = event.and_then(|event| event.game_url) {
+        let _ = writeln!(pgn, "[GameURL \"{}\"]", escape(url));
+    }
 
     let mut pos = game.initial_position()?;
     if pos.variant() != Variant::Chess || pos != VariantPosition::new(Variant::Chess) {
@@ -125,13 +146,38 @@ mod tests {
                 event: "Wch Blitz",
                 site: "Astana",
                 round: "23",
+                broadcast_name: None,
+                game_url: None,
             }),
             moves: &moves.0,
         };
-        let pgn = masters_pgn("aAbqI4ey".parse().unwrap(), &game).unwrap();
+        let pgn = event_pgn(Some("aAbqI4ey".parse().unwrap()), &game).unwrap();
         assert_eq!(
             pgn,
             "[Event \"Wch Blitz\"]\n[Site \"Astana\"]\n[Date \"2012.07.??\"]\n[Round \"23\"]\n[White \"Carlsen, Magnus\"]\n[Black \"Chadaev, Nikolay\"]\n[Result \"1-0\"]\n[WhiteElo \"2837\"]\n[BlackElo \"2580\"]\n[LichessId \"aAbqI4ey\"]\n\n1. e4 e5 2. Nf3 1-0\n"
+        );
+
+        let game = BorrowedLichessGame {
+            players: ByColor {
+                white: BorrowedGamePlayer {
+                    title: Some("GM"),
+                    ..game.players.white
+                },
+                black: game.players.black,
+            },
+            event: Some(BorrowedEventInfo {
+                event: "Wch Blitz",
+                site: "?",
+                round: "23",
+                broadcast_name: Some("World Blitz 2012"),
+                game_url: Some("https://lichess.org/broadcast/wch/round-23/abcdefgh/ijklmnop"),
+            }),
+            ..game
+        };
+        let pgn = event_pgn(None, &game).unwrap();
+        assert_eq!(
+            pgn,
+            "[Event \"Wch Blitz\"]\n[Site \"?\"]\n[Date \"2012.07.??\"]\n[Round \"23\"]\n[White \"Carlsen, Magnus\"]\n[Black \"Chadaev, Nikolay\"]\n[Result \"1-0\"]\n[WhiteElo \"2837\"]\n[BlackElo \"2580\"]\n[WhiteTitle \"GM\"]\n[BroadcastName \"World Blitz 2012\"]\n[GameURL \"https://lichess.org/broadcast/wch/round-23/abcdefgh/ijklmnop\"]\n\n1. e4 e5 2. Nf3 1-0\n"
         );
     }
 }

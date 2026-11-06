@@ -16,6 +16,15 @@ properties:
   month:
     type: [string, "null"]
     description: Month of the game, if known
+  event:
+    type: string
+    description: Event tag of the game, `?` if unknown
+  site:
+    type: string
+    description: Site tag of the game, `?` if unknown
+  round:
+    type: string
+    description: Round tag of the game, `?` if unknown
 
 required:
   - id

@@ -242,6 +242,9 @@ struct EventColumns<'a> {
     event: &'a StringArray,
     site: &'a StringArray,
     round: &'a StringArray,
+    /// Missing from files without broadcast tags.
+    broadcast_name: Option<&'a StringArray>,
+    game_url: Option<&'a StringArray>,
 }
 
 impl<'a> EventColumns<'a> {
@@ -251,6 +254,8 @@ impl<'a> EventColumns<'a> {
             event: string("event")?,
             site: string("site")?,
             round: string("round")?,
+            broadcast_name: string("broadcast_name"),
+            game_url: string("game_url"),
         })
     }
 
@@ -261,6 +266,8 @@ impl<'a> EventColumns<'a> {
             event: self.event.value(i),
             site: self.site.value(i),
             round: self.round.value(i),
+            broadcast_name: optional_string(self.broadcast_name, i),
+            game_url: optional_string(self.game_url, i),
         })
     }
 }
@@ -392,6 +399,13 @@ fn column<'a>(batch: &'a RecordBatch, name: &str) -> &'a dyn Array {
 }
 
 #[inline]
+fn optional_string(array: Option<&StringArray>, i: usize) -> Option<&str> {
+    array
+        .filter(|array| array.is_valid(i))
+        .map(|array| array.value(i))
+}
+
+#[inline]
 fn optional_int(array: &Int32Array, i: usize) -> Option<i32> {
     array.is_valid(i).then(|| array.value(i))
 }
@@ -440,11 +454,21 @@ mod tests {
             event: "Event".to_owned(),
             site: "Site".to_owned(),
             round: "1".to_owned(),
+            broadcast_name: None,
+            game_url: None,
+        };
+        let broadcast = EventInfo {
+            event: "Event".to_owned(),
+            site: "?".to_owned(),
+            round: "2.1".to_owned(),
+            broadcast_name: Some("Broadcast".to_owned()),
+            game_url: Some("https://lichess.org/broadcast/-/-/abcdefgh/ijklmnop".to_owned()),
         };
         for (game_id, title, speed, event) in [
             ("abcdefgh", Some("GM"), Some(Speed::Blitz), None),
             ("12345678", None, None, Some(event)),
             ("ABCDEFGH", Some("FM"), Some(Speed::Classical), None),
+            ("00000001", Some("IM"), Some(Speed::Rapid), Some(broadcast)),
         ] {
             columns.push(game_id.parse().unwrap(), game(title, speed, event));
         }
@@ -463,7 +487,7 @@ mod tests {
         let reader = GameReader::try_new(Bytes::from(file)).unwrap();
         assert_eq!(reader.num_row_groups(), 1);
         let batch = reader.read_games(0).unwrap();
-        assert_eq!(batch.len(), 3);
+        assert_eq!(batch.len(), 4);
 
         let expected: Vec<_> = columns.rows().collect();
         let actual: Vec<_> = batch.rows().collect();

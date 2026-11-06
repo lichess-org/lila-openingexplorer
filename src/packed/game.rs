@@ -50,12 +50,16 @@ pub fn outcome_from_bits(bits: u8) -> Option<KnownOutcome> {
 }
 
 /// Event tags of a game from an external collection (like the masters
-/// database).
+/// database or broadcasts).
 #[derive(Arbitrary, Debug, Clone, PartialEq, Eq)]
 pub struct EventInfo {
     pub event: String,
     pub site: String,
     pub round: String,
+    /// Name of the broadcast (tournament) the game is from.
+    pub broadcast_name: Option<String>,
+    /// Url of the game in its broadcast.
+    pub game_url: Option<String>,
 }
 
 impl EventInfo {
@@ -64,6 +68,8 @@ impl EventInfo {
             event: &self.event,
             site: &self.site,
             round: &self.round,
+            broadcast_name: self.broadcast_name.as_deref(),
+            game_url: self.game_url.as_deref(),
         }
     }
 }
@@ -73,20 +79,41 @@ pub struct BorrowedEventInfo<'a> {
     pub event: &'a str,
     pub site: &'a str,
     pub round: &'a str,
+    pub broadcast_name: Option<&'a str>,
+    pub game_url: Option<&'a str>,
 }
 
 impl<'a> BorrowedEventInfo<'a> {
+    fn flags(&self) -> GameFlags {
+        let mut flags = GameFlags::EVENT;
+        flags.set(GameFlags::BROADCAST_NAME, self.broadcast_name.is_some());
+        flags.set(GameFlags::GAME_URL, self.game_url.is_some());
+        flags
+    }
+
     fn pack<B: BufMut>(&self, buf: &mut B) {
         pack_string(buf, self.event);
         pack_string(buf, self.site);
         pack_string(buf, self.round);
+        if let Some(broadcast_name) = self.broadcast_name {
+            pack_string(buf, broadcast_name);
+        }
+        if let Some(game_url) = self.game_url {
+            pack_string(buf, game_url);
+        }
     }
 
-    fn unpack(buf: &mut &'a [u8]) -> Self {
+    fn unpack(buf: &mut &'a [u8], flags: GameFlags) -> Self {
         BorrowedEventInfo {
             event: unpack_string(buf),
             site: unpack_string(buf),
             round: unpack_string(buf),
+            broadcast_name: flags
+                .contains(GameFlags::BROADCAST_NAME)
+                .then(|| unpack_string(buf)),
+            game_url: flags
+                .contains(GameFlags::GAME_URL)
+                .then(|| unpack_string(buf)),
         }
     }
 
@@ -95,6 +122,8 @@ impl<'a> BorrowedEventInfo<'a> {
             event: self.event.to_owned(),
             site: self.site.to_owned(),
             round: self.round.to_owned(),
+            broadcast_name: self.broadcast_name.map(str::to_owned),
+            game_url: self.game_url.map(str::to_owned),
         }
     }
 }
@@ -186,7 +215,7 @@ impl Speed {
         })
     }
 
-    fn from_seconds_and_increment(seconds: u32, increment: u32) -> Speed {
+    pub(crate) fn from_seconds_and_increment(seconds: u32, increment: u32) -> Speed {
         let total = seconds.saturating_add(increment.saturating_mul(40));
 
         if total < 30 {
@@ -346,29 +375,39 @@ impl FromIterator<RatingMode> for RatingModes {
     }
 }
 
+bitflags! {
+    /// What follows the setup of a packed game (see `pack_game_flags`).
+    #[derive(Debug, Copy, Clone, PartialEq, Eq)]
+    pub struct GameFlags: u8 {
+        /// Event tags (event, site, round).
+        const EVENT = 1 << 4;
+        /// The broadcast name, after the event tags.
+        const BROADCAST_NAME = 1 << 5;
+        /// The game url, after the broadcast name.
+        const GAME_URL = 1 << 6;
+    }
+}
+
 /// Packs the speed into the low 3 bits (0 if missing), the rating mode
-/// into the next bit, and whether event tags follow into the bit after
-/// that.
+/// into the next bit, and `GameFlags` into the bits above.
 pub fn pack_game_flags<B: BufMut>(
     buf: &mut B,
     speed: Option<Speed>,
     rating_mode: RatingMode,
-    has_event: bool,
+    flags: GameFlags,
 ) {
-    buf.put_u8(
-        speed.map_or(0, Speed::bits) | (rating_mode.bits() << 3) | (u8::from(has_event) << 4),
-    );
+    buf.put_u8(speed.map_or(0, Speed::bits) | (rating_mode.bits() << 3) | flags.bits());
 }
 
-pub fn unpack_game_flags<B: Buf>(buf: &mut B) -> (Option<Speed>, RatingMode, bool) {
+pub fn unpack_game_flags<B: Buf>(buf: &mut B) -> (Option<Speed>, RatingMode, GameFlags) {
     let packed = buf.get_u8();
     let speed = match packed & 0b111 {
         0 => None,
         bits => Some(Speed::from_bits(bits).expect("valid speed")),
     };
     let rating_mode = RatingMode::from_bits((packed >> 3) & 1).expect("valid rating mode");
-    let has_event = (packed >> 4) & 1 != 0;
-    (speed, rating_mode, has_event)
+    let flags = GameFlags::from_bits(packed & !0b1111).expect("valid game flags");
+    (speed, rating_mode, flags)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -496,9 +535,11 @@ impl<'a> BorrowedLichessGame<'a> {
         };
         let date = LaxDate::unpack(&mut buf);
         let outcome = outcome_from_bits(buf.get_u8()).expect("valid outcome");
-        let (speed, rating_mode, has_event) = unpack_game_flags(&mut buf);
+        let (speed, rating_mode, flags) = unpack_game_flags(&mut buf);
         let setup = Some(unpack_bytes(&mut buf)).filter(|setup| !setup.is_empty());
-        let event = has_event.then(|| BorrowedEventInfo::unpack(&mut buf));
+        let event = flags
+            .contains(GameFlags::EVENT)
+            .then(|| BorrowedEventInfo::unpack(&mut buf, flags));
         BorrowedLichessGame {
             players,
             date,
@@ -549,7 +590,14 @@ impl<'a> BorrowedLichessGame<'a> {
         self.players.black.pack(buf);
         self.date.pack(buf);
         buf.put_u8(outcome_bits(self.outcome));
-        pack_game_flags(buf, self.speed, self.rating_mode, self.event.is_some());
+        pack_game_flags(
+            buf,
+            self.speed,
+            self.rating_mode,
+            self.event
+                .as_ref()
+                .map_or(GameFlags::empty(), BorrowedEventInfo::flags),
+        );
         pack_bytes(buf, self.setup.unwrap_or(b""));
         if let Some(event) = self.event {
             event.pack(buf);
