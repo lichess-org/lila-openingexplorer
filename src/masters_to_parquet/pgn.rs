@@ -2,9 +2,8 @@ use std::{io, ops::ControlFlow};
 
 use pgn_reader::{RawTag, Skip, Visitor};
 use shakmaty::{
-    ByColor, CastlingMode, EnPassantMode, Outcome, Position,
+    ByColor, CastlingMode, Outcome, Position,
     fen::Fen,
-    packed::PackedSetup,
     san::{San, SanPlus},
     variant::{Variant, VariantPosition},
 };
@@ -13,6 +12,7 @@ use crate::{
     masters_to_parquet::id::{IdInput, push_uci},
     packed::{
         EventInfo, GameId, GamePlayer, LaxDate, LichessGame, PackedMoves, Rating, RatingMode,
+        pack_setup,
     },
 };
 
@@ -131,11 +131,7 @@ impl ParsedMastersGame {
                 let pos =
                     VariantPosition::from_setup(Variant::Chess, fen.into(), CastlingMode::Chess960)
                         .map_err(|err| invalid(format!("invalid setup: {err} @ {context}")))?;
-                let setup = PackedSetup::pack_variant_normalized(
-                    &pos.to_setup(EnPassantMode::Legal),
-                    Variant::Chess,
-                )
-                .map_err(|err| invalid(format!("unsupported setup: {err} @ {context}")))?;
+                let setup = pack_setup(&pos);
                 (pos, Some(setup))
             }
         };

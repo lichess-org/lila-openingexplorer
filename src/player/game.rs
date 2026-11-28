@@ -1,15 +1,15 @@
 use arbitrary::{Arbitrary, Unstructured};
 use bytes::{Buf, BufMut};
 use shakmaty::{
-    Color, EnPassantMode, KnownOutcome, Position,
+    Color, KnownOutcome, Position,
     packed::PackedSetup,
     variant::{Variant, VariantPosition},
 };
 
 use crate::packed::{
     GameId, InvalidSetup, Month, PackedMoves, Rating, RatingMode, Speed, color_bits,
-    color_from_bits, initial_position, outcome_bits, outcome_from_bits, pack_bytes, pack_string,
-    unpack_bytes, unpack_string,
+    color_from_bits, outcome_bits, outcome_from_bits, pack_bytes, pack_setup, pack_string,
+    unpack_bytes, unpack_setup, unpack_string,
 };
 
 /// A game of a player.
@@ -69,13 +69,7 @@ impl PlayerGame {
         if *pos == VariantPosition::new(Variant::Chess) {
             None
         } else {
-            Some(
-                PackedSetup::pack_variant_normalized(
-                    &pos.to_setup(EnPassantMode::Legal),
-                    pos.variant(),
-                )
-                .expect("packable setup"),
-            )
+            Some(pack_setup(pos))
         }
     }
 }
@@ -199,10 +193,7 @@ impl<'a> BorrowedPlayerGame<'a> {
     }
 
     pub fn initial_position(&self) -> Result<VariantPosition, InvalidSetup> {
-        let setup = self
-            .setup
-            .map(|bytes| PackedSetup::try_from_bytes(bytes).expect("valid setup"));
-        initial_position(setup.as_ref())
+        unpack_setup(self.setup)
     }
 
     pub fn into_owned(self) -> PlayerGame {
@@ -251,6 +242,6 @@ mod tests {
         );
         let atomic = VariantPosition::new(Variant::Atomic);
         let setup = PlayerGame::setup_of(&atomic).unwrap();
-        assert_eq!(initial_position(Some(&setup)).unwrap(), atomic);
+        assert_eq!(unpack_setup(Some(setup.as_bytes())).unwrap(), atomic);
     }
 }

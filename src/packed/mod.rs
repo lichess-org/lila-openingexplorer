@@ -12,6 +12,7 @@ mod month;
 mod moves;
 mod position_key;
 mod rating;
+mod setup;
 
 pub use bytes::{pack_bytes, pack_string, unpack_bytes, unpack_string};
 pub use cold::{ColdGroup, ColdGroupView, ColdKey};
@@ -23,9 +24,9 @@ pub use entry::{
 };
 pub use game::{
     BOT_TITLE, BorrowedEventInfo, BorrowedGamePlayer, BorrowedLichessGame, EventInfo, GamePlayer,
-    InvalidRatingMode, InvalidSetup, InvalidSpeed, LichessGame, RatingMode, RatingModes, Speed,
-    Speeds, initial_position, outcome_bits, outcome_from_bits, pack_game_flags, pack_game_value,
-    unpack_game_flags, unpack_game_value, unpack_uci_move,
+    InvalidRatingMode, InvalidSpeed, LichessGame, RatingMode, RatingModes, Speed, Speeds,
+    outcome_bits, outcome_from_bits, pack_game_flags, pack_game_value, unpack_game_flags,
+    unpack_game_value, unpack_uci_move,
 };
 pub use game_id::{GameId, InvalidGameId};
 pub use game_index::GameIndex;
@@ -35,3 +36,4 @@ pub use month::{InvalidMonth, LaxMonth, Month};
 pub use moves::{InvalidPackedMoves, PackedMoves, PackedMovesDecoder, PackedMovesEncoder};
 pub use position_key::PositionKey;
 pub use rating::{InvalidRating, Rating, RatingGroup, RatingGroups};
+pub use setup::{InvalidSetup, pack_setup, unpack_setup};

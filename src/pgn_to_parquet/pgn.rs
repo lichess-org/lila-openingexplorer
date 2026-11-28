@@ -2,7 +2,7 @@ use std::{io, ops::ControlFlow};
 
 use pgn_reader::{RawTag, Skip, Visitor};
 use shakmaty::{
-    ByColor, CastlingMode, EnPassantMode, Outcome, Position,
+    ByColor, CastlingMode, Outcome, Position,
     fen::Fen,
     packed::PackedSetup,
     san::{San, SanPlus},
@@ -12,7 +12,8 @@ use shakmaty::{
 use crate::{
     lila_variant::LilaVariant,
     packed::{
-        BOT_TITLE, GameId, GamePlayer, LaxDate, LichessGame, PackedMoves, Rating, RatingMode, Speed,
+        BOT_TITLE, GameId, GamePlayer, LaxDate, LichessGame, PackedMoves, Rating, RatingMode,
+        Speed, pack_setup,
     },
 };
 
@@ -217,20 +218,7 @@ impl ParsedGame {
             ),
         };
 
-        let setup = need_setup
-            .then(|| {
-                // Legal, but can still be unrepresentable, e.g., more than 15
-                // pieces of a kind in a crazyhouse pocket.
-                PackedSetup::pack_variant_normalized(&pos.to_setup(EnPassantMode::Legal), variant)
-                    .map_err(|err| {
-                        io::Error::new(
-                            io::ErrorKind::InvalidData,
-                            format!("unsupported setup: {} @ {:?}", err, self.game_id),
-                        )
-                    })
-            })
-            .transpose()?;
-
+        let setup = need_setup.then(|| pack_setup(&pos));
         Ok((pos, setup))
     }
 

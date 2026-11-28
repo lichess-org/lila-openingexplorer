@@ -315,7 +315,7 @@ dependencies = [
  "regex",
  "rustc-hash",
  "shlex",
- "syn 3.0.10",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -1762,8 +1762,7 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 [[package]]
 name = "pgn-reader"
 version = "0.29.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4fe76207ff5a985677aa23e2abf00bbc688ce6a57fbfa428fad7918900893104"
+source = "git+https://github.com/niklasf/shakmaty?branch=main#a573408799fe4cf36742873d2e45ba502d912f7d"
 dependencies = [
  "btoi",
  "memchr",
@@ -2346,8 +2345,7 @@ dependencies = [
 [[package]]
 name = "shakmaty"
 version = "0.30.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "112f34413cdc32e9c15d74798cd57583bfc228c42e8dd30570d1af62305fcdc4"
+source = "git+https://github.com/niklasf/shakmaty?branch=main#a573408799fe4cf36742873d2e45ba502d912f7d"
 dependencies = [
  "arbitrary",
  "arrayvec",

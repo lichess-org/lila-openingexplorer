@@ -7,15 +7,15 @@ use bytes::{Buf, BufMut};
 use serde::Serialize;
 use serde_with::{TryFromInto, serde_as};
 use shakmaty::{
-    ByColor, CastlingMode, Color, EnPassantMode, KnownOutcome, Position, PositionError,
+    ByColor, Color, KnownOutcome, Position,
     packed::{PackedSetup, PackedUciMove},
     variant::{Variant, VariantPosition},
 };
 use thiserror::Error;
 
 use crate::packed::{
-    GameId, LaxDate, PackedMoves, Rating, RatingGroup, pack_bytes, pack_string, unpack_bytes,
-    unpack_string,
+    GameId, InvalidSetup, LaxDate, PackedMoves, Rating, RatingGroup, pack_bytes, pack_setup,
+    pack_string, unpack_bytes, unpack_setup, unpack_string,
 };
 
 pub fn unpack_uci_move<B: Buf>(buf: &mut B) -> PackedUciMove {
@@ -398,7 +398,7 @@ impl LichessGame {
     }
 
     pub fn initial_position(&self) -> Result<VariantPosition, InvalidSetup> {
-        initial_position(self.setup.as_ref())
+        self.as_borrowed().initial_position()
     }
 
     pub fn pack_entire<B: BufMut>(&self, buf: &mut B) {
@@ -431,10 +431,7 @@ impl Arbitrary<'_> for LichessGame {
             outcome: u.arbitrary()?,
             speed: u.arbitrary()?,
             rating_mode: u.arbitrary()?,
-            setup: setup.map(|s| {
-                PackedSetup::pack_variant_normalized(&s.to_setup(EnPassantMode::Legal), s.variant())
-                    .expect("packed setup")
-            }),
+            setup: setup.as_ref().map(pack_setup),
             event: u.arbitrary()?,
             moves: packed_moves.finish(),
         })
@@ -530,10 +527,7 @@ impl<'a> BorrowedLichessGame<'a> {
     }
 
     pub fn initial_position(&self) -> Result<VariantPosition, InvalidSetup> {
-        let setup = self
-            .setup
-            .map(|bytes| PackedSetup::try_from_bytes(bytes).expect("valid setup"));
-        initial_position(setup.as_ref())
+        unpack_setup(self.setup)
     }
 
     pub fn has_bot(&self) -> bool {
@@ -564,21 +558,6 @@ impl<'a> BorrowedLichessGame<'a> {
     }
 }
 
-#[derive(Error, Debug)]
-#[error("setup no longer considered valid: {0}")]
-pub struct InvalidSetup(Box<PositionError<VariantPosition>>);
-
-pub fn initial_position(setup: Option<&PackedSetup>) -> Result<VariantPosition, InvalidSetup> {
-    match setup {
-        None => Ok(VariantPosition::new(Variant::Chess)),
-        Some(setup) => {
-            let (setup, variant) = setup.unpack_variant().expect("valid setup");
-            VariantPosition::from_setup(variant, setup, CastlingMode::Chess960)
-                .map_err(|err| InvalidSetup(Box::new(err)))
-        }
-    }
-}
-
 /// Packs a value of the games column family: the id of the game, then the
 /// packed game.
 pub fn pack_game_value<B: BufMut>(id: GameId, game: &BorrowedLichessGame<'_>, buf: &mut B) {
@@ -595,19 +574,8 @@ pub fn unpack_game_value(mut bytes: &[u8]) -> (GameId, BorrowedLichessGame<'_>) 
 #[cfg(test)]
 mod tests {
     use arbtest::arbtest;
-    use shakmaty::Setup;
 
     use super::*;
-
-    #[test]
-    fn test_initial_position() {
-        assert_eq!(
-            initial_position(None).unwrap(),
-            VariantPosition::new(Variant::Chess)
-        );
-        let empty = PackedSetup::pack_variant(&Setup::empty(), Variant::Chess).unwrap();
-        assert!(initial_position(Some(&empty)).is_err());
-    }
 
     #[test]
     fn test_speed_str_roundtrip() {
