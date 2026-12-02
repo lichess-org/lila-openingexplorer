@@ -4,7 +4,7 @@
 set -euo pipefail
 B=${BIN:-target/release}
 W=${WORK:-target/pipeline-test}
-rm -rf "$W"; mkdir -p "$W/lichess/sst" "$W/masters/sst"
+rm -rf "$W"; mkdir -p "$W/lichess/sst" "$W/masters/sst" "$W/broadcasts/sst"
 
 # lichess
 pgns=$(ls samples/lichess_db/*/lichess_db_*_rated_*.pgn.zst | awk -F_ '{print $NF, $0}' | sort -s -k1,1 | cut -d' ' -f2)
@@ -19,6 +19,12 @@ $B/masters_to_parquet samples/masters-db/games --out $W/masters.parquet --legacy
 $B/parquet_to_positions --threads 4 --no-direct-io --scratch $W/scratch --scratch-budget 4g --memory-budget 6g --out $W/masters/sst $W/masters.parquet
 $B/parquet_to_games --threads 4 --no-direct-io --out $W/masters/sst/games --game-ids $W/masters/sst/game_ids $W/masters.parquet
 $B/explorer ingest --db $W/masters/db --sst $W/masters/sst
+
+# broadcasts
+$B/broadcasts_to_parquet samples/lichess_db/broadcasts --out $W/broadcasts.parquet
+$B/parquet_to_positions --threads 4 --no-direct-io --scratch $W/scratch --scratch-budget 4g --memory-budget 6g --out $W/broadcasts/sst $W/broadcasts.parquet
+$B/parquet_to_games --threads 4 --no-direct-io --out $W/broadcasts/sst/games $W/broadcasts.parquet
+$B/explorer ingest --db $W/broadcasts/db --sst $W/broadcasts/sst
 
 # player: games of the most active players of the standard sample, from a
 # mock of lila's game export
@@ -35,8 +41,10 @@ $B/mock_lila serve --fixture $W/mock_lila --bind 127.0.0.1:9666 > $W/mock_lila.l
 mock_lila=$!
 $B/explorer player --db $W/player/db --bind 127.0.0.1:9004 --cache 64m --lila http://127.0.0.1:9666 --openings-dir samples/openings > $W/player.log 2>&1 &
 player=$!
-trap 'kill $lichess $masters $mock_lila $player 2>/dev/null || true' EXIT
-for port in 9002 9003 9004; do
+$B/explorer broadcasts --db $W/broadcasts/db --bind 127.0.0.1:9005 --cache 64m --openings-dir samples/openings > $W/broadcasts.log 2>&1 &
+broadcasts=$!
+trap 'kill $lichess $masters $mock_lila $player $broadcasts 2>/dev/null || true' EXIT
+for port in 9002 9003 9004 9005; do
     for _ in $(seq 100); do
         curl -s -o /dev/null "http://127.0.0.1:$port/" && break
         sleep 0.1
@@ -56,6 +64,7 @@ api_example() { # uri, "status content-type", body file
     media=${media%%;*}
     case $path in
         /masters/pgn/*) operation=masters-pgn-gameId ;;
+        /broadcasts/pgn/*) operation=broadcasts-pgn-gameId ;;
         *) operation=${path#/} ;;
     esac
     examples=$((examples + 1))
@@ -77,6 +86,7 @@ api_example() { # uri, "status content-type", body file
 for uri in $(grep -v '^#' samples/golden/requests.txt); do
     case $uri in
         /lichess*) port=9002 ;;
+        /broadcasts*) port=9005 ;;
         *) port=9003 ;;
     esac
     meta=$(curl -s -o $W/body -w '%{http_code} %{content_type}' "http://127.0.0.1:$port$uri")
@@ -95,6 +105,11 @@ fi
 $B/stress_explorer samples/requests/*.tsv.zst \
     --lichess-url http://127.0.0.1:9002 --masters-url http://127.0.0.1:9003 \
     --concurrency 8 --limit 20000 --timeout 30
+# The same requests as broadcast requests, as there are no logs of them yet.
+zstdcat samples/requests/*.tsv.zst |
+    sed -E 's#\t/(lichess|masters)\?#\t/broadcasts?#; s#\t/masters/pgn/#\t/broadcasts/pgn/#' > $W/broadcasts-requests.tsv
+$B/stress_explorer $W/broadcasts-requests.tsv \
+    --broadcasts-url http://127.0.0.1:9005 --concurrency 8 --limit 20000 --timeout 30
 
 # The same for /player, in the format of the request logs. Responses
 # stream until the player is indexed.
@@ -130,7 +145,7 @@ rules:
   operation-2xx-response: off
 EOF
 ${REDOCLY:-npx --yes @redocly/cli@2.71.2} lint --config $A/redocly.yaml $A/responses.json
-if grep -iq panic $W/lichess.log $W/masters.log $W/player.log; then
+if grep -iq panic $W/lichess.log $W/masters.log $W/player.log $W/broadcasts.log; then
     echo "server panicked"; exit 1
 fi
 echo "pipeline ok"

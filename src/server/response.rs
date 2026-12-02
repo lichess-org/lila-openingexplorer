@@ -3,9 +3,37 @@ use serde_with::{DisplayFromStr, TryFromInto, serde_as};
 use shakmaty::{Color, san::SanPlus, uci::UciMove};
 
 use crate::{
-    packed::{BorrowedLichessGame, GameId, GamePlayer, Month, Rating, RatingMode, Speed, SubStats},
-    server::openings::Opening,
+    packed::{
+        BorrowedEventInfo, BorrowedLichessGame, GameId, GamePlayer, Month, Rating, RatingMode,
+        Speed, SubStats,
+    },
+    server::{app::Kind, openings::Opening},
 };
+
+/// Event tags of masters and broadcast games.
+#[derive(Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ExplorerEvent {
+    pub event: String,
+    pub site: String,
+    pub round: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub broadcast_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub game_url: Option<String>,
+}
+
+impl From<BorrowedEventInfo<'_>> for ExplorerEvent {
+    fn from(event: BorrowedEventInfo<'_>) -> ExplorerEvent {
+        ExplorerEvent {
+            event: event.event.to_owned(),
+            site: event.site.to_owned(),
+            round: event.round.to_owned(),
+            broadcast_name: event.broadcast_name.map(str::to_owned),
+            game_url: event.game_url.map(str::to_owned),
+        }
+    }
+}
 
 #[serde_as]
 #[derive(Serialize, Debug, Clone)]
@@ -25,25 +53,35 @@ pub struct ExplorerGame {
     pub year: u32,
     #[serde_as(as = "Option<DisplayFromStr>")]
     pub month: Option<Month>,
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub event: Option<ExplorerEvent>,
 }
 
 impl ExplorerGame {
-    pub fn new(id: GameId, game: &BorrowedLichessGame<'_>, masters: bool) -> ExplorerGame {
+    pub fn new(id: GameId, game: &BorrowedLichessGame<'_>, kind: Kind) -> ExplorerGame {
         ExplorerGame {
             id,
             winner: game.outcome.winner(),
-            speed: if masters { None } else { game.speed },
-            mode: (!masters).then_some(game.rating_mode),
+            speed: match kind {
+                Kind::Masters => None,
+                Kind::Lichess | Kind::Broadcasts => game.speed,
+            },
+            mode: (kind == Kind::Lichess).then_some(game.rating_mode),
             black: game.players.black.into_owned(),
             white: game.players.white.into_owned(),
             year: game.date.year(),
-            month: if masters {
-                game.date
+            month: match kind {
+                // Lichess games always have a month.
+                Kind::Lichess => Some(game.date.earliest_month()),
+                Kind::Masters | Kind::Broadcasts => game
+                    .date
                     .month()
                     .map(|m| Month::from_year_and_month(game.date.year() as u16, u16::from(m)))
-                    .and_then(Result::ok)
-            } else {
-                Some(game.date.earliest_month())
+                    .and_then(Result::ok),
+            },
+            event: match kind {
+                Kind::Lichess => None,
+                Kind::Masters | Kind::Broadcasts => game.event.map(ExplorerEvent::from),
             },
         }
     }

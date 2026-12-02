@@ -43,6 +43,9 @@ enum Command {
     /// Serves /masters and /masters/pgn/{id} from an ingested database of
     /// masters games.
     Masters(ServeArgs),
+    /// Serves /broadcasts and /broadcasts/pgn/{id} from an ingested
+    /// database of broadcast games (from broadcasts_to_parquet).
+    Broadcasts(ServeArgs),
     /// Serves /player from a writable database of indexed
     /// players, created if missing.
     Player(PlayerArgs),
@@ -444,6 +447,7 @@ fn main() {
         },
         Command::Lichess(args) => run(Kind::Lichess, args),
         Command::Masters(args) => run(Kind::Masters, args),
+        Command::Broadcasts(args) => run(Kind::Broadcasts, args),
         Command::Player(args) => run_player(args),
     }
 }

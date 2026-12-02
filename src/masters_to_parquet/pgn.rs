@@ -186,7 +186,13 @@ impl ParsedMastersGame {
                 speed: None,
                 rating_mode: RatingMode::Rated,
                 setup,
-                event: Some(EventInfo { event, site, round }),
+                event: Some(EventInfo {
+                    event,
+                    site,
+                    round,
+                    broadcast_name: None,
+                    game_url: None,
+                }),
                 moves: encoder.finish(),
             },
         ))
