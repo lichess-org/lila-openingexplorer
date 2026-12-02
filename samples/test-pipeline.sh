@@ -105,6 +105,11 @@ fi
 $B/stress_explorer samples/requests/*.tsv.zst \
     --lichess-url http://127.0.0.1:9002 --masters-url http://127.0.0.1:9003 \
     --concurrency 8 --limit 20000 --timeout 30
+# The same requests as broadcast requests, as there are no logs of them yet.
+zstdcat samples/requests/*.tsv.zst |
+    sed -E 's#\t/(lichess|masters)\?#\t/broadcasts?#; s#\t/masters/pgn/#\t/broadcasts/pgn/#' > $W/broadcasts-requests.tsv
+$B/stress_explorer $W/broadcasts-requests.tsv \
+    --broadcasts-url http://127.0.0.1:9005 --concurrency 8 --limit 20000 --timeout 30
 
 # The same for /player, in the format of the request logs. Responses
 # stream until the player is indexed.
