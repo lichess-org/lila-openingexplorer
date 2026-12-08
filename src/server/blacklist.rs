@@ -1,5 +1,7 @@
 use std::{
     collections::HashSet,
+    fs, io,
+    path::{Path, PathBuf},
     sync::RwLock,
     time::{Duration, SystemTime},
 };
@@ -12,7 +14,7 @@ pub struct LilaConfig {
     /// Token of https://lichess.org/@/OpeningExplorer, for the internal
     /// endpoint.
     pub bearer: Option<String>,
-    /// Time between updates.
+    /// Time between updates (not zero).
     pub refresh: Duration,
 }
 
@@ -22,6 +24,14 @@ pub enum BlacklistError {
     Request(#[from] reqwest::Error),
     #[error("invalid user name in response: {0:?}")]
     InvalidName(String),
+    #[error("{}: {source}", path.display())]
+    Read { path: PathBuf, source: io::Error },
+    #[error("{}:{line}: invalid user name {name:?}", path.display())]
+    InvalidFileName {
+        path: PathBuf,
+        line: usize,
+        name: String,
+    },
 }
 
 /// Set of user ids (lowercase user names).
@@ -31,6 +41,24 @@ pub struct Blacklist {
 }
 
 impl Blacklist {
+    /// Loads files with one user name per line (logged if any).
+    pub fn load_files(files: &[PathBuf]) -> Result<Blacklist, BlacklistError> {
+        let mut users = HashSet::new();
+        for path in files {
+            users.extend(read_file(path)?);
+        }
+        if !files.is_empty() {
+            log::info!(
+                "loaded {} blacklisted users from {} files",
+                users.len(),
+                files.len()
+            );
+        }
+        Ok(Blacklist {
+            users: RwLock::new(users),
+        })
+    }
+
     pub fn len(&self) -> usize {
         self.users.read().expect("read blacklist").len()
     }
@@ -56,6 +84,32 @@ impl Blacklist {
         users.extend(names);
         users.len() - before
     }
+
+    /// Replaces all users, returning how many were added and removed.
+    pub fn replace(&self, names: Vec<Box<str>>) -> (usize, usize) {
+        let new: HashSet<Box<str>> = names.into_iter().collect();
+        let mut users = self.users.write().expect("write blacklist");
+        let added = new.iter().filter(|name| !users.contains(*name)).count();
+        let removed = users.len() + added - new.len();
+        *users = new;
+        (added, removed)
+    }
+}
+
+fn read_file(path: &Path) -> Result<Vec<Box<str>>, BlacklistError> {
+    let content = fs::read(path).map_err(|source| BlacklistError::Read {
+        path: path.to_owned(),
+        source,
+    })?;
+    let mut users = Vec::new();
+    for (i, line) in content.split(|&c| c == b'\n').enumerate() {
+        users.extend(user_id(line).map_err(|_| BlacklistError::InvalidFileName {
+            path: path.to_owned(),
+            line: i + 1,
+            name: String::from_utf8_lossy(line.trim_ascii()).into_owned(),
+        })?);
+    }
+    Ok(users)
 }
 
 fn user_id(line: &[u8]) -> Result<Option<Box<str>>, BlacklistError> {
@@ -120,8 +174,10 @@ pub async fn fetch_marked_since(
     (users, result)
 }
 
-/// Keeps the blacklist up to date, calling `on_change` after users were
-/// added (to invalidate cached responses).
+/// Keeps the blacklist up to date, calling `on_change` after it changed (to
+/// invalidate cached responses). The first successful update fetches all
+/// marked users and replaces the blacklist (as loaded from files), later
+/// ones add users marked since.
 pub async fn periodic_update(blacklist: &Blacklist, config: LilaConfig, on_change: impl Fn()) {
     let client = reqwest::Client::builder()
         .user_agent("lila-openingexplorer/4")
@@ -141,23 +197,36 @@ pub async fn periodic_update(blacklist: &Blacklist, config: LilaConfig, on_chang
         });
         let (users, result) = fetch_marked_since(&client, &config, since).await;
         let received = users.len();
-        let added = blacklist.extend(users);
-        if added > 0 {
-            on_change();
-        }
         match result {
             Ok(()) => {
+                let (added, removed) = if last_update.is_none() {
+                    blacklist.replace(users)
+                } else {
+                    (blacklist.extend(users), 0)
+                };
+                if added > 0 || removed > 0 {
+                    on_change();
+                }
                 log::info!(
-                    "blacklist updated in {:.3?}: {} received, {} new, {} total",
+                    "blacklist {} in {:.3?}: {received} received, {added} new, {removed} removed, {} total",
+                    if last_update.is_none() {
+                        "replaced"
+                    } else {
+                        "updated"
+                    },
                     started.elapsed().unwrap_or_default(),
-                    received,
-                    added,
                     blacklist.len()
                 );
                 last_update = Some(started);
                 tokio::time::sleep(config.refresh).await;
             }
             Err(err) => {
+                // Partial results are only added, even when the update was
+                // supposed to replace the blacklist.
+                let added = blacklist.extend(users);
+                if added > 0 {
+                    on_change();
+                }
                 log::error!(
                     "blacklist update failed after {received} users ({added} new, {} total): {err}",
                     blacklist.len()
@@ -190,5 +259,9 @@ mod tests {
         assert_eq!(blacklist.extend(vec!["foo".into()]), 0);
         assert!(blacklist.contains_any(["baz", "FoO"]));
         assert!(!blacklist.contains_any(["baz", "qux"]));
+        assert_eq!(blacklist.replace(vec!["bar".into(), "baz".into()]), (1, 1));
+        assert!(blacklist.contains_any(["BAZ"]));
+        assert!(!blacklist.contains_any(["foo"]));
+        assert_eq!(blacklist.len(), 2);
     }
 }

@@ -36,7 +36,7 @@ for privacy.
 
 A few opening names in the format of
 https://github.com/lichess-org/chess-openings (`a.tsv` to `e.tsv`), for
-`--openings-dir`.
+`--openings`.
 
 ## `golden/`
 

@@ -1,4 +1,4 @@
-use std::{fs, io, path::Path, sync::RwLock, time::Duration};
+use std::{fs, io, path::PathBuf, sync::RwLock, time::Duration};
 
 use nohash_hasher::IntMap;
 use serde::Serialize;
@@ -26,6 +26,11 @@ pub enum OpeningsError {
     Tsv { line: usize, reason: String },
     #[error("duplicate opening position for {0}")]
     Duplicate(String),
+    #[error("{}: {source}", path.display())]
+    File {
+        path: PathBuf,
+        source: Box<OpeningsError>,
+    },
 }
 
 pub const TSV_FILES: [&str; 5] = ["a.tsv", "b.tsv", "c.tsv", "d.tsv", "e.tsv"];
@@ -45,25 +50,25 @@ impl Openings {
         self.data.is_empty()
     }
 
-    /// The opening names to start with: from the directory, if any (logged),
-    /// or none.
-    pub fn initial(dir: Option<&Path>) -> Result<Openings, OpeningsError> {
-        let Some(dir) = dir else {
-            return Ok(Openings::default());
-        };
-        let openings = Openings::load_dir(dir)?;
-        log::info!(
-            "loaded {} opening names from {}",
-            openings.len(),
-            dir.display()
-        );
-        Ok(openings)
-    }
-
-    pub fn load_dir(dir: &Path) -> Result<Openings, OpeningsError> {
+    /// Loads TSV files in the format of lichess-org/chess-openings (logged
+    /// if any).
+    pub fn load_files(files: &[PathBuf]) -> Result<Openings, OpeningsError> {
         let mut openings = Openings::default();
-        for file in TSV_FILES {
-            openings.load_tsv(&fs::read_to_string(dir.join(file))?)?;
+        for path in files {
+            fs::read_to_string(path)
+                .map_err(OpeningsError::from)
+                .and_then(|tsv| openings.load_tsv(&tsv))
+                .map_err(|err| OpeningsError::File {
+                    path: path.clone(),
+                    source: Box::new(err),
+                })?;
+        }
+        if !files.is_empty() {
+            log::info!(
+                "loaded {} opening names from {} files",
+                openings.len(),
+                files.len()
+            );
         }
         Ok(openings)
     }
@@ -139,19 +144,20 @@ impl Openings {
     }
 }
 
-/// Time between successful downloads of the opening names.
-pub const REFRESH: Duration = Duration::from_secs(60 * 167);
-
-/// Keeps the opening names up to date (downloading them about every three
-/// hours), calling `on_change` after each update.
-pub async fn periodic_refresh(openings: &RwLock<Openings>, on_change: impl Fn()) {
+/// Keeps the opening names up to date, replacing them with a download
+/// every `refresh`, calling `on_change` after each update.
+pub async fn periodic_refresh(
+    openings: &RwLock<Openings>,
+    refresh: Duration,
+    on_change: impl Fn(),
+) {
     loop {
         match Openings::download().await {
             Ok(downloaded) => {
                 log::info!("refreshed {} opening names", downloaded.len());
                 *openings.write().expect("write openings") = downloaded;
                 on_change();
-                tokio::time::sleep(REFRESH).await;
+                tokio::time::sleep(refresh).await;
             }
             Err(err) => {
                 log::error!("failed to refresh opening names: {err}");

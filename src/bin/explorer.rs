@@ -1,6 +1,6 @@
 use std::{fs, net::SocketAddr, num::NonZeroUsize, path::PathBuf, process, thread, time::Duration};
 
-use clap::{Args, Parser, Subcommand};
+use clap::{ArgAction, Args, Parser, Subcommand};
 use lila_openingexplorer4::{
     player::{
         PlayerDb, PlayerDbConfig,
@@ -210,17 +210,8 @@ struct PlayerArgs {
         help_heading = "Server"
     )]
     blocking_threads: usize,
-    /// Directory with a.tsv to e.tsv of lichess-org/chess-openings.
-    #[arg(
-        long,
-        env = "EXPLORER_OPENINGS_DIR",
-        help_heading = "Server",
-        conflicts_with = "no_openings"
-    )]
-    openings_dir: Option<PathBuf>,
-    /// Do not load opening names at all.
-    #[arg(long, env = "EXPLORER_NO_OPENINGS", help_heading = "Server")]
-    no_openings: bool,
+    #[command(flatten)]
+    openings: OpeningsArgs,
 }
 
 #[derive(Args)]
@@ -329,20 +320,29 @@ struct ServeArgs {
         help_heading = "Server"
     )]
     response_cache_ttl: u64,
-    /// Directory with a.tsv to e.tsv of lichess-org/chess-openings, to be
-    /// loaded instead of downloading the current names from GitHub.
-    #[arg(
-        long,
-        env = "EXPLORER_OPENINGS_DIR",
-        help_heading = "Server",
-        conflicts_with = "no_openings"
-    )]
-    openings_dir: Option<PathBuf>,
-    /// Do not load opening names at all.
-    #[arg(long, env = "EXPLORER_NO_OPENINGS", help_heading = "Server")]
-    no_openings: bool,
+    #[command(flatten)]
+    openings: OpeningsArgs,
     #[command(flatten)]
     lila: LilaArgs,
+}
+
+#[derive(Args)]
+#[command(next_help_heading = "Opening names")]
+struct OpeningsArgs {
+    /// TSV files of lichess-org/chess-openings to load opening names from at
+    /// startup. Takes several files (like `--openings openings/*.tsv`) and
+    /// can be repeated.
+    #[arg(long, value_name = "TSV", num_args = 1.., action = ArgAction::Append)]
+    openings: Vec<PathBuf>,
+    /// Seconds between downloads of the opening names from GitHub, each
+    /// replacing all names (including those from files). 0 for never.
+    #[arg(
+        long,
+        env = "EXPLORER_OPENINGS_REFRESH",
+        value_name = "SECONDS",
+        default_value_t = 0
+    )]
+    openings_refresh: u64,
 }
 
 /// The token for lila.
@@ -381,12 +381,20 @@ struct LilaArgs {
     lila: String,
     #[command(flatten)]
     bearer: LilaBearerArgs,
-    /// Seconds between blacklist updates.
-    #[arg(long, env = "EXPLORER_BLACKLIST_REFRESH", default_value_t = 10380)]
+    /// Files with the names of players whose games to hide (one per line),
+    /// loaded at startup. Takes several files and can be repeated.
+    #[arg(long, value_name = "FILE", num_args = 1.., action = ArgAction::Append)]
+    blacklist: Vec<PathBuf>,
+    /// Seconds between blacklist updates from lila. The first update gets
+    /// all marked players and replaces the names from files, later updates
+    /// add the players marked since. 0 for never.
+    #[arg(
+        long,
+        env = "EXPLORER_BLACKLIST_REFRESH",
+        value_name = "SECONDS",
+        default_value_t = 0
+    )]
     blacklist_refresh: u64,
-    /// Do not hide games of blacklisted players.
-    #[arg(long, env = "EXPLORER_NO_BLACKLIST")]
-    no_blacklist: bool,
 }
 
 fn parse_db_path(s: &str) -> Result<(PathBuf, u64), String> {
@@ -523,8 +531,8 @@ fn run_player(args: PlayerArgs) {
                 admin_bind: args.admin_bind,
                 cors: args.cors,
                 blocking_threads: args.blocking_threads,
-                openings_dir: args.openings_dir,
-                no_openings: args.no_openings,
+                openings: args.openings.openings,
+                openings_refresh: Duration::from_secs(args.openings.openings_refresh),
                 ..PlayerServerConfig::default()
             },
             indexer,
@@ -553,9 +561,14 @@ fn run(kind: Kind, args: ServeArgs) {
         blocking_threads,
         parallel_fetch: args.parallel_fetch,
         cold: !args.no_cold,
-        openings_dir: args.openings_dir,
-        no_openings: args.no_openings,
-        blacklist: (kind == Kind::Lichess && !args.lila.no_blacklist).then(|| LilaConfig {
+        openings: args.openings.openings,
+        openings_refresh: Duration::from_secs(args.openings.openings_refresh),
+        blacklist_files: if kind == Kind::Lichess {
+            args.lila.blacklist
+        } else {
+            Vec::new()
+        },
+        blacklist: (kind == Kind::Lichess && args.lila.blacklist_refresh > 0).then(|| LilaConfig {
             url: args.lila.lila.trim_end_matches('/').to_owned(),
             bearer: args.lila.bearer.bearer(),
             refresh: Duration::from_secs(args.lila.blacklist_refresh),

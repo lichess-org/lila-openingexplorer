@@ -60,8 +60,7 @@ $B/explorer lichess --db /data/hdd/lichess/db/2026-11-v2 \
     --bind 127.0.0.1:9002 --admin-bind 127.0.0.1:9102 \
     --cors \
     --cache 16g --pin-metadata \
-    --parallel-fetch --blocking-threads 16 \
-    --no-blacklist
+    --parallel-fetch --blocking-threads 16
 ```
 
 ```sh
@@ -98,9 +97,13 @@ Important options:
 * `--blocking-threads`: It can be useful to oversubscribe as configured here.
 * `--response-cache`: The default of 100000 had a 28% hit rate in 2026-11.
   More gains little.
-* `--no-blacklist` / `--lila-bearer-file`: The official Lichess instance
-  gets to use a blacklist with players marked by moderators and relaxed
-  internal rate limits for personal explorer indexing.
+* `--openings` / `--openings-refresh`: Opening names from
+  [lichess-org/chess-openings](https://github.com/lichess-org/chess-openings)
+  (`--openings openings/*.tsv`), and optionally replaced by fresh downloads
+  every so many seconds. Without either, responses have no opening names.
+* `--blacklist` / `--blacklist-refresh` / `--lila-bearer-file`: The official
+  Lichess instance gets to use a blacklist with players marked by moderators
+  and relaxed internal rate limits for personal explorer indexing.
 * `--admin-bind`: Prometheus metrics at `/metrics` (and
   `DELETE /player/{id}` for the personal explorer). Keep private.
 

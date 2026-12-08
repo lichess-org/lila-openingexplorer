@@ -90,16 +90,21 @@ pub struct AppConfig {
     pub blocking_threads: usize,
     pub parallel_fetch: bool,
     pub cold: bool,
-    pub openings_dir: Option<PathBuf>,
-    pub no_openings: bool,
+    /// TSV files with the opening names to start with.
+    pub openings: Vec<PathBuf>,
+    /// Time between downloads of the opening names, or zero for never.
+    pub openings_refresh: Duration,
+    /// Lichess only: files with the blacklisted users to start with.
+    pub blacklist_files: Vec<PathBuf>,
+    /// Lichess only: where to update the blacklist from, if at all.
     pub blacklist: Option<LilaConfig>,
 }
 
 impl AppConfig {
     fn max_age(&self) -> Duration {
         let mut max_age = Duration::from_secs(60 * 60 * 24);
-        if self.openings_dir.is_none() && !self.no_openings {
-            max_age = max_age.min(openings::REFRESH);
+        if !self.openings_refresh.is_zero() {
+            max_age = max_age.min(self.openings_refresh);
         }
         if let Some(blacklist) = &self.blacklist {
             max_age = max_age.min(blacklist.refresh);
@@ -641,7 +646,7 @@ async fn metrics(State(state): State<Shared>) -> Response {
         "Known opening names.",
         state.openings.read().expect("read openings").len(),
     );
-    if state.config.blacklist.is_some() {
+    if state.config.kind == Kind::Lichess {
         out.gauge(
             "blacklisted_players",
             "Players on the blacklist.",
@@ -701,7 +706,8 @@ async fn cf_prop(
 }
 
 pub async fn serve(config: AppConfig, db: Database) -> Result<(), Box<dyn std::error::Error>> {
-    let openings = Openings::initial(config.openings_dir.as_deref())?;
+    let openings = Openings::load_files(&config.openings)?;
+    let blacklist = Blacklist::load_files(&config.blacklist_files)?;
 
     let state: Shared = Arc::new(AppState {
         cache: Cache::builder()
@@ -715,16 +721,19 @@ pub async fn serve(config: AppConfig, db: Database) -> Result<(), Box<dyn std::e
         .expect("cache control"),
         semaphore: Semaphore::new(config.blocking_threads),
         openings: RwLock::new(openings),
-        blacklist: Blacklist::default(),
+        blacklist,
         metrics: Metrics::default(),
         config,
         db: Arc::new(db),
     });
 
-    if state.config.openings_dir.is_none() && !state.config.no_openings {
+    if !state.config.openings_refresh.is_zero() {
         let state = Arc::clone(&state);
         task::spawn(async move {
-            openings::periodic_refresh(&state.openings, || state.cache.invalidate_all()).await;
+            openings::periodic_refresh(&state.openings, state.config.openings_refresh, || {
+                state.cache.invalidate_all()
+            })
+            .await;
         });
     }
 

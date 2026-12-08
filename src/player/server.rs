@@ -49,8 +49,10 @@ pub struct PlayerServerConfig {
     pub cors: bool,
     /// Concurrent database reads.
     pub blocking_threads: usize,
-    pub openings_dir: Option<PathBuf>,
-    pub no_openings: bool,
+    /// TSV files with the opening names to start with.
+    pub openings: Vec<PathBuf>,
+    /// Time between downloads of the opening names, or zero for never.
+    pub openings_refresh: Duration,
     /// Snapshots at most this often while indexing.
     pub debounce: Duration,
     /// An empty line after this long without a snapshot.
@@ -64,8 +66,8 @@ impl Default for PlayerServerConfig {
             admin_bind: None,
             cors: false,
             blocking_threads: 4,
-            openings_dir: None,
-            no_openings: false,
+            openings: Vec::new(),
+            openings_refresh: Duration::ZERO,
             debounce: Duration::from_secs(1),
             keep_alive: Duration::from_secs(8),
         }
@@ -897,13 +899,14 @@ pub async fn serve(
     config: PlayerServerConfig,
     indexer: Arc<Indexer>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let openings = Openings::initial(config.openings_dir.as_deref())?;
-    let download = config.openings_dir.is_none() && !config.no_openings;
-    let (bind, admin_bind) = (config.bind, config.admin_bind);
+    let openings = Openings::load_files(&config.openings)?;
+    let (bind, admin_bind, refresh) = (config.bind, config.admin_bind, config.openings_refresh);
     let (app, admin, state) = router(config, indexer, openings);
-    if download {
+    if !refresh.is_zero() {
         let state = Arc::clone(&state);
-        task::spawn(async move { openings::periodic_refresh(&state.openings, || ()).await });
+        task::spawn(
+            async move { openings::periodic_refresh(&state.openings, refresh, || ()).await },
+        );
     }
     listen::serve_until_signal(bind, app, admin_bind.map(|addr| (addr, admin))).await?;
     Ok(())

@@ -27,13 +27,13 @@ zstdcat samples/lichess_db/standard/*.pgn.zst | sed -n 's/^\[White "\(.*\)"\]$/\
 $B/mock_lila prepare --parquet $W/lichess.parquet --players $W/players.txt --out $W/mock_lila --threads 4
 
 # serve and replay the sample requests
-$B/explorer lichess --db $W/lichess/db --bind 127.0.0.1:9002 --cache 256m --openings-dir samples/openings --no-blacklist > $W/lichess.log 2>&1 &
+$B/explorer lichess --db $W/lichess/db --bind 127.0.0.1:9002 --cache 256m --openings samples/openings/*.tsv > $W/lichess.log 2>&1 &
 lichess=$!
-$B/explorer masters --db $W/masters/db --bind 127.0.0.1:9003 --cache 64m --openings-dir samples/openings > $W/masters.log 2>&1 &
+$B/explorer masters --db $W/masters/db --bind 127.0.0.1:9003 --cache 64m --openings samples/openings/*.tsv > $W/masters.log 2>&1 &
 masters=$!
 $B/mock_lila serve --fixture $W/mock_lila --bind 127.0.0.1:9666 > $W/mock_lila.log 2>&1 &
 mock_lila=$!
-$B/explorer player --db $W/player/db --bind 127.0.0.1:9004 --cache 64m --lila http://127.0.0.1:9666 --openings-dir samples/openings > $W/player.log 2>&1 &
+$B/explorer player --db $W/player/db --bind 127.0.0.1:9004 --cache 64m --lila http://127.0.0.1:9666 --openings samples/openings/*.tsv > $W/player.log 2>&1 &
 player=$!
 trap 'kill $lichess $masters $mock_lila $player 2>/dev/null || true' EXIT
 for port in 9002 9003 9004; do
