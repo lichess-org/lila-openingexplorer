@@ -615,6 +615,10 @@ impl<'a> BorrowedLichessGame<'a> {
         RatingGroup::select_game(self.ratings_or_default())
     }
 
+    pub fn fide_ids(&self) -> ByColor<Option<FideId>> {
+        self.event.map(|event| event.fide_ids).unwrap_or_default()
+    }
+
     pub fn pack_entire<B: BufMut>(&self, buf: &mut B) {
         self.players.white.pack(buf);
         self.players.black.pack(buf);

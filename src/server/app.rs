@@ -23,7 +23,7 @@ use tokio::{runtime::Handle, sync::Semaphore, task};
 use crate::{
     packed::{
         CellKey, GameId, GameIndex, GroupHeader, InvalidGameId, LichessEntry, PositionKey, Rating,
-        unpack_game_value,
+        RatingGroup, unpack_game_value,
     },
     server::{
         blacklist::{self, Blacklist, LilaConfig},
@@ -37,7 +37,8 @@ use crate::{
         openings::{self, Openings},
         pgn::masters_pgn,
         query::{
-            LichessQuery, MastersQuery, Play, PlayError, PlayPosition, Source, SourceParam, source,
+            BroadcastsPlayer, BroadcastsPlayerParam, LichessQuery, MastersQuery, Play, PlayError,
+            PlayPosition, Source, SourceParam, source,
         },
         replay::find_visit,
         response::{
@@ -70,13 +71,13 @@ impl Kind {
 enum ExploreQuery {
     Lichess(LichessQuery),
     Masters(MastersQuery),
-    Broadcasts(LichessQuery),
+    Broadcasts(LichessQuery, Option<BroadcastsPlayer>),
 }
 
 impl ExploreQuery {
     fn play(&self) -> &Play {
         match self {
-            ExploreQuery::Lichess(query) | ExploreQuery::Broadcasts(query) => &query.play,
+            ExploreQuery::Lichess(query) | ExploreQuery::Broadcasts(query, _) => &query.play,
             ExploreQuery::Masters(query) => &query.play,
         }
     }
@@ -163,12 +164,20 @@ pub struct AppState {
 type Shared = Arc<AppState>;
 
 impl AppState {
-    /// The packed entry of a position: from the positions column family,
-    /// or (unless disabled) synthesized from the single game that reached
-    /// it.
-    fn entry(&self, pos: &VariantPosition) -> Result<Option<Entry<'_>>, rocksdb::Error> {
+    /// The packed entry of a position, in all games or in the games of a
+    /// player: from the positions column family, or (unless disabled)
+    /// synthesized from the single game that reached it.
+    fn entry(
+        &self,
+        pos: &VariantPosition,
+        player: Option<BroadcastsPlayer>,
+    ) -> Result<Option<Entry<'_>>, rocksdb::Error> {
         let hash = PositionKey::new(pos);
-        if let Some(entry) = self.db.positions_entry(&hash)? {
+        let key = match player {
+            Some(player) => hash.with_player(player.fide_id, player.color),
+            None => hash,
+        };
+        if let Some(entry) = self.db.positions_entry(&key)? {
             self.metrics.positions_hits.inc();
             return Ok(Some(Entry::Pinned(entry)));
         }
@@ -176,7 +185,7 @@ impl AppState {
             self.metrics.misses.inc();
             return Ok(None);
         }
-        let candidates = self.db.cold_candidates(&hash)?;
+        let candidates = self.db.cold_candidates(&key)?;
         if candidates.is_empty() {
             self.metrics.misses.inc();
             return Ok(None);
@@ -192,6 +201,9 @@ impl AppState {
                 continue;
             };
             let (_, game) = unpack_game_value(&game);
+            if player.is_some_and(|player| game.fide_ids()[player.color] != Some(player.fide_id)) {
+                continue;
+            }
             let visit = match find_visit(&game, &hash) {
                 Ok(visit) => visit,
                 Err(err) => {
@@ -200,16 +212,25 @@ impl AppState {
                 }
             };
             if let Some(visit) = visit {
+                // As recorded by parquet_to_positions.
+                let ratings = game.ratings_or_default();
+                let (rating_group, rating) = match player {
+                    Some(player) => {
+                        let opponent = ratings[!player.color];
+                        (RatingGroup::select(opponent), opponent)
+                    }
+                    None => (game.rating_group(), ratings[visit.turn]),
+                };
                 entry.add_game(
                     CellKey::new(
                         visit.m,
                         GroupHeader {
                             speed: game.speed,
-                            rating_group: game.rating_group(),
+                            rating_group,
                         },
                         game.date.earliest_month(),
                     ),
-                    game.ratings_or_default()[visit.turn],
+                    rating,
                     game.outcome,
                     *id,
                 );
@@ -303,10 +324,14 @@ impl AppState {
         }
     }
 
+    /// Moves of a response, with the average rating of the movers, or in
+    /// the games of a player, the average rating of the opponents and the
+    /// performance of the player.
     fn explorer_moves(
         &self,
         pos: &VariantPosition,
         moves: Vec<PreparedMove>,
+        player: Option<BroadcastsPlayer>,
         games: &mut Vec<GameIndex>,
     ) -> Vec<(ExplorerMove, Option<usize>)> {
         let openings = self.openings.read().expect("read openings");
@@ -333,7 +358,15 @@ impl AppState {
                     ExplorerMove {
                         uci,
                         san,
-                        average_rating: pm.stats.average_rating(),
+                        average_rating: match player {
+                            Some(_) => None,
+                            None => pm.stats.average_rating(),
+                        },
+                        average_opponent_rating: match player {
+                            Some(_) => pm.stats.average_rating(),
+                            None => None,
+                        },
+                        performance: player.and_then(|player| pm.stats.performance(player.color)),
                         stats: Stats::from(&pm.stats),
                         game: None,
                         opening: openings.classify_exact(&pos_after).cloned(),
@@ -368,16 +401,17 @@ impl AppState {
     fn lichess(
         &self,
         query: &LichessQuery,
+        player: Option<BroadcastsPlayer>,
         play: PlayPosition,
         kind: Kind,
     ) -> Result<Bytes, rocksdb::Error> {
         let PlayPosition { pos, opening } = play;
-        let entry = self.entry(&pos)?;
+        let entry = self.entry(&pos, player)?;
         let bytes: &[u8] = entry.as_deref().unwrap_or(&[]);
         let prepared = prepare_lichess(bytes, &query.filter, &query.limits, query.history);
 
         let mut ids = Vec::new();
-        let mut moves = self.explorer_moves(&pos, prepared.moves, &mut ids);
+        let mut moves = self.explorer_moves(&pos, prepared.moves, player, &mut ids);
         let recent_offset = ids.len();
         ids.extend(prepared.recent_games.iter().map(|g| g.id));
         let top_offset = ids.len();
@@ -419,7 +453,7 @@ impl AppState {
 
     fn masters(&self, query: &MastersQuery, play: PlayPosition) -> Result<Bytes, rocksdb::Error> {
         let PlayPosition { pos, opening } = play;
-        let entry = self.entry(&pos)?;
+        let entry = self.entry(&pos, None)?;
         let bytes: &[u8] = entry.as_deref().unwrap_or(&[]);
         let prepared = prepare_masters(
             bytes,
@@ -429,7 +463,7 @@ impl AppState {
         );
 
         let mut ids = Vec::new();
-        let mut moves = self.explorer_moves(&pos, prepared.moves, &mut ids);
+        let mut moves = self.explorer_moves(&pos, prepared.moves, None, &mut ids);
         let candidates_offset = ids.len();
         ids.extend(prepared.candidates.iter().map(|g| g.id));
         let games = self.load_games(&ids, &self.metrics.response_games_loaded)?;
@@ -487,9 +521,11 @@ impl AppState {
 
     fn explore(&self, query: &ExploreQuery, play: PlayPosition) -> Result<Bytes, rocksdb::Error> {
         match query {
-            ExploreQuery::Lichess(query) => self.lichess(query, play, Kind::Lichess),
+            ExploreQuery::Lichess(query) => self.lichess(query, None, play, Kind::Lichess),
             ExploreQuery::Masters(query) => self.masters(query, play),
-            ExploreQuery::Broadcasts(query) => self.lichess(query, play, Kind::Broadcasts),
+            ExploreQuery::Broadcasts(query, player) => {
+                self.lichess(query, *player, play, Kind::Broadcasts)
+            }
         }
     }
 
@@ -573,10 +609,17 @@ async fn lichess(
 async fn broadcasts(
     State(state): State<Shared>,
     query: Result<Query<LichessQuery>, QueryRejection>,
+    player: Result<Query<BroadcastsPlayerParam>, QueryRejection>,
     source_param: Result<Query<SourceParam>, QueryRejection>,
 ) -> Result<Response, Error> {
     let query = parse_query(&state, query)?;
-    explore(state, ExploreQuery::Broadcasts(query), source(source_param)).await
+    let BroadcastsPlayerParam(player) = parse_query(&state, player)?;
+    explore(
+        state,
+        ExploreQuery::Broadcasts(query, player),
+        source(source_param),
+    )
+    .await
 }
 
 async fn masters(

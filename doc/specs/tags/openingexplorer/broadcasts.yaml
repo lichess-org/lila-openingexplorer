@@ -11,6 +11,12 @@ get:
     when not filtering by speed). Ratings are those of the broadcasts,
     mostly FIDE ratings.
 
+    With `player` and `color`, only the games of the player with that FIDE
+    id and color are included. Moves then have the average rating of the
+    opponents and the performance of the player instead of the average
+    rating of the movers, and `ratings` filters by the rating of the
+    opponents. Unrated opponents count as 1500.
+
     Example: `curl https://explorer.lichess.org/broadcasts?speeds=classical&ratings=2500&play=e2e4,c7c5`
   tags:
     - Opening Explorer
@@ -46,6 +52,21 @@ get:
         type: string
         default: ""
       example: d2d4,d7d5,c2c4,c7c6,c4d5
+    - in: query
+      name: player
+      description: FIDE id of a player, to include only their games (with `color`)
+      schema:
+        type: integer
+        minimum: 1
+      example: 1503014
+    - in: query
+      name: color
+      description: Color of `player` in the games to include (with `player`)
+      schema:
+        type: string
+        enum:
+          - white
+          - black
     - in: query
       name: speeds
       description: Comma separated list of game speeds to filter by

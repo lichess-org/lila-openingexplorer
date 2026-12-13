@@ -64,3 +64,10 @@
 /broadcasts?variant=chess960&fen=rbbnkrnq/pppppppp/8/8/8/8/PPPPPPPP/RBBNKRNQ%20w%20KQkq%20-%200%201&moves=3
 # broadcasts_history
 /broadcasts?history=yes&play=e2e4&moves=0&topGames=0&recentGames=0
+# broadcasts_player
+/broadcasts?player=42503248&color=white&moves=4
+/broadcasts?player=42503248&color=black&play=e2e4&moves=4&history=yes
+/broadcasts?player=42503248&color=white&ratings=2000%2C2200&moves=4
+# broadcasts_player_invalid
+/broadcasts?player=42503248
+/broadcasts?player=0&color=white

@@ -164,6 +164,11 @@ pub struct ExplorerMove {
     #[serde_as(as = "Option<TryFromInto<i32>>")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub average_rating: Option<Rating>,
+    #[serde_as(as = "Option<TryFromInto<i32>>")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub average_opponent_rating: Option<Rating>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub performance: Option<i32>,
     #[serde(flatten)]
     pub stats: Stats,
     pub game: Option<ExplorerGame>,
