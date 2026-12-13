@@ -19,18 +19,18 @@ pub fn masters_pgn(id: GameId, game: &BorrowedLichessGame<'_>) -> Result<String,
     let _ = writeln!(
         pgn,
         "[Event \"{}\"]",
-        escape(event.map_or("?", |event| event.event))
+        escape(event.and_then(|event| event.event).unwrap_or("?"))
     );
     let _ = writeln!(
         pgn,
         "[Site \"{}\"]",
-        escape(event.map_or("?", |event| event.site))
+        escape(event.and_then(|event| event.site).unwrap_or("?"))
     );
     let _ = writeln!(pgn, "[Date \"{}\"]", game.date.pgn());
     let _ = writeln!(
         pgn,
         "[Round \"{}\"]",
-        escape(event.map_or("?", |event| event.round))
+        escape(event.and_then(|event| event.round).unwrap_or("?"))
     );
     let _ = writeln!(pgn, "[White \"{}\"]", escape(game.players.white.name));
     let _ = writeln!(pgn, "[Black \"{}\"]", escape(game.players.black.name));
@@ -122,16 +122,19 @@ mod tests {
             rating_mode: RatingMode::Rated,
             setup: None,
             event: Some(BorrowedEventInfo {
-                event: "Wch Blitz",
-                site: "Astana",
-                round: "23",
+                event: Some("Wch Blitz"),
+                site: None,
+                round: Some("23"),
+                broadcast_name: None,
+                game_url: None,
+                fide_ids: ByColor::default(),
             }),
             moves: &moves.0,
         };
         let pgn = masters_pgn("aAbqI4ey".parse().unwrap(), &game).unwrap();
         assert_eq!(
             pgn,
-            "[Event \"Wch Blitz\"]\n[Site \"Astana\"]\n[Date \"2012.07.??\"]\n[Round \"23\"]\n[White \"Carlsen, Magnus\"]\n[Black \"Chadaev, Nikolay\"]\n[Result \"1-0\"]\n[WhiteElo \"2837\"]\n[BlackElo \"2580\"]\n[LichessId \"aAbqI4ey\"]\n\n1. e4 e5 2. Nf3 1-0\n"
+            "[Event \"Wch Blitz\"]\n[Site \"?\"]\n[Date \"2012.07.??\"]\n[Round \"23\"]\n[White \"Carlsen, Magnus\"]\n[Black \"Chadaev, Nikolay\"]\n[Result \"1-0\"]\n[WhiteElo \"2837\"]\n[BlackElo \"2580\"]\n[LichessId \"aAbqI4ey\"]\n\n1. e4 e5 2. Nf3 1-0\n"
         );
     }
 }

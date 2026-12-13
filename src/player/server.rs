@@ -26,7 +26,7 @@ use crate::{
     player::{
         InvalidUserName, MAX_PLY, PlayerDb, UserId,
         db::WARM_CF,
-        explore::{PlayerGameResponse, PlayerGameWithUci, PlayerMove, PlayerResponse, prepare},
+        explore::{explorer_game, prepare},
         indexer::Indexer,
         keys::PlayerGameIndex,
         query::PlayerQuery,
@@ -37,7 +37,7 @@ use crate::{
         metrics::SourceCounters,
         openings::{self, Opening, Openings},
         query::{PlayError, SourceParam, source},
-        response::Stats,
+        response::{ExplorerGame, ExplorerGameWithUci, ExplorerMove, ExplorerResponse, Stats},
     },
     util::{Counter, Exposition, Histogram, micros_to_seconds},
 };
@@ -253,18 +253,20 @@ struct Request {
 }
 
 impl PlayerState {
-    fn read(&self, request: &Request) -> Result<PlayerResponse, Error> {
+    fn read(&self, request: &Request) -> Result<ExplorerResponse, Error> {
         let started = Instant::now();
         let query = &request.query;
         let db = self.indexer.db();
         let uh = db.user_hash(&query.player);
         let reader = db.reader();
-        let empty = || PlayerResponse {
-            opening: request.opening.clone(),
-            queue_position: 0,
+        let empty = || ExplorerResponse {
             total: Stats::default(),
             moves: Vec::new(),
-            recent_games: Vec::new(),
+            recent_games: Some(Vec::new()),
+            top_games: None,
+            opening: request.opening.clone(),
+            history: None,
+            queue_position: Some(0),
         };
         let Some(status) = reader.status(uh)? else {
             return Ok(empty());
@@ -287,11 +289,11 @@ impl PlayerState {
         indexes.sort_unstable();
         indexes.dedup();
         let games = reader.games(uh, &indexes)?;
-        let game = |index: PlayerGameIndex| -> Option<PlayerGameResponse> {
+        let game = |index: PlayerGameIndex| -> Option<ExplorerGame> {
             let i = indexes.binary_search(&index).ok()?;
             games[i]
                 .as_ref()
-                .map(|game| PlayerGameResponse::new(game, &status.name))
+                .map(|game| explorer_game(game, &status.name))
         };
 
         let openings = self.openings.read().expect("read openings");
@@ -310,10 +312,11 @@ impl PlayerState {
                 };
                 let mut after = pos.clone();
                 let san = SanPlus::from_move_and_play_unchecked(&mut after, m);
-                Some(PlayerMove {
+                Some(ExplorerMove {
                     uci,
                     san,
-                    average_opponent_rating: pm.stats.average_rating().map(i32::from),
+                    average_rating: None,
+                    average_opponent_rating: pm.stats.average_rating(),
                     performance: pm.stats.performance(query.color),
                     stats: Stats::from(&pm.stats),
                     game: pm.game.and_then(game),
@@ -325,19 +328,21 @@ impl PlayerState {
             .recent_games
             .iter()
             .filter_map(|&(m, index)| {
-                game(index).map(|game| PlayerGameWithUci {
+                game(index).map(|game| ExplorerGameWithUci {
                     uci: m.unpack(),
                     game,
                 })
             })
             .collect();
         let total: &SubStats = &prepared.total;
-        let response = PlayerResponse {
-            opening: request.opening.clone(),
-            queue_position: 0,
+        let response = ExplorerResponse {
             total: Stats::from(total),
             moves,
-            recent_games,
+            recent_games: Some(recent_games),
+            top_games: None,
+            opening: request.opening.clone(),
+            history: None,
+            queue_position: Some(0),
         };
         m.read.record(started.elapsed());
         Ok(response)
@@ -365,7 +370,7 @@ async fn blocking<T: Send + 'static>(
         .expect("blocking task")
 }
 
-fn line(response: &PlayerResponse) -> Bytes {
+fn line(response: &ExplorerResponse) -> Bytes {
     let mut buf = serde_json::to_vec(response).expect("serialize");
     buf.push(b'\n');
     Bytes::from(buf)
@@ -426,7 +431,7 @@ async fn snapshots(
     let mut last_snapshot = Instant::now();
     let mut last_line = Instant::now();
     loop {
-        last.queue_position = progress.queue_position;
+        last.queue_position = Some(progress.queue_position);
         // Consecutive snapshots with the same queue position and total are
         // dropped, as before (also an unchanged final snapshot).
         let key = (last.queue_position, last.total_games());

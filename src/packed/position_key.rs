@@ -3,10 +3,12 @@ use std::hash::{Hash, Hasher};
 use arbitrary::Arbitrary;
 use bytes::{Buf, BufMut};
 use shakmaty::{
-    EnPassantMode, Position,
+    Color, EnPassantMode, Position,
     variant::{Variant, VariantPosition},
     zobrist::Zobrist128,
 };
+
+use crate::packed::FideId;
 
 /// Key of a position in the positions and cold positions column families:
 /// a Zobrist hash of the position with the variant mixed in, truncated to
@@ -52,6 +54,19 @@ impl PositionKey {
         PositionKey { inner }
     }
 
+    /// The key of the position in the games of a player with the given
+    /// color (broadcasts), unrelated to the key of the position in all games
+    /// and to the keys of other players.
+    pub fn with_player(self, fide_id: FideId, color: Color) -> PositionKey {
+        let seed = u64::from(fide_id.get()) << 1 | u64::from(color.is_white());
+        let mix = u128::from(splitmix64(seed)) << 64 | u128::from(splitmix64(!seed));
+        let mut inner = self.inner;
+        for (byte, mix) in inner.iter_mut().zip(mix.to_be_bytes()) {
+            *byte ^= mix;
+        }
+        PositionKey { inner }
+    }
+
     pub fn from_bytes(inner: [u8; PositionKey::SIZE]) -> PositionKey {
         PositionKey { inner }
     }
@@ -73,6 +88,14 @@ impl PositionKey {
         buf.copy_to_slice(&mut inner);
         PositionKey { inner }
     }
+}
+
+/// The finalizer of SplitMix64, a bijection with good avalanche.
+fn splitmix64(seed: u64) -> u64 {
+    let mut z = seed.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
 }
 
 #[cfg(test)]
@@ -113,5 +136,22 @@ mod tests {
             VariantPosition::new(variant).zobrist_hash::<Zobrist128>(EnPassantMode::Legal)
         };
         assert_eq!(hash(Variant::Chess), hash(Variant::KingOfTheHill));
+    }
+
+    #[test]
+    fn test_players_differ() {
+        let key = PositionKey::new(&VariantPosition::new(Variant::Chess));
+        let player = |id, color| key.with_player(FideId::new(id).unwrap(), color);
+        let keys = [
+            key,
+            player(1503014, Color::White),
+            player(1503014, Color::Black),
+            player(1503015, Color::White),
+        ];
+        for (i, a) in keys.iter().enumerate() {
+            for b in &keys[i + 1..] {
+                assert_ne!(a.prefix() >> 32, b.prefix() >> 32);
+            }
+        }
     }
 }

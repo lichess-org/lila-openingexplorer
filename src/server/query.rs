@@ -5,7 +5,7 @@ use serde_with::{
     formats::CommaSeparator, serde_as,
 };
 use shakmaty::{
-    CastlingMode, EnPassantMode, Position, PositionError, Setup,
+    CastlingMode, Color, EnPassantMode, Position, PositionError, Setup,
     fen::Fen,
     uci::{IllegalUciMoveError, UciMove},
     variant::{Variant, VariantPosition},
@@ -13,7 +13,7 @@ use shakmaty::{
 use thiserror::Error;
 
 use crate::{
-    packed::{LaxMonth, Month, RatingGroup, RatingGroups, Speed, Speeds},
+    packed::{FideId, LaxMonth, Month, RatingGroup, RatingGroups, Speed, Speeds},
     server::openings::{Opening, Openings},
 };
 
@@ -287,6 +287,51 @@ impl From<RawLichessQuery> for LichessQuery {
             },
             history: raw.history == HistoryWanted::Yes,
         }
+    }
+}
+
+/// The player of a `/broadcasts` query, to explore only the games of the
+/// player with the FIDE id and color.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
+pub struct BroadcastsPlayer {
+    pub fide_id: FideId,
+    pub color: Color,
+}
+
+/// The optional `player` and `color` of a `/broadcasts` query.
+#[derive(Deserialize, Debug, Copy, Clone, PartialEq, Eq, Hash)]
+#[serde(try_from = "RawBroadcastsPlayerParam")]
+pub struct BroadcastsPlayerParam(pub Option<BroadcastsPlayer>);
+
+#[serde_as]
+#[derive(Deserialize)]
+struct RawBroadcastsPlayerParam {
+    #[serde_as(as = "Option<DisplayFromStr>")]
+    player: Option<u32>,
+    #[serde_as(as = "Option<DisplayFromStr>")]
+    color: Option<Color>,
+}
+
+#[derive(Error, Debug)]
+pub enum InvalidBroadcastsPlayer {
+    #[error("player must be a FIDE id")]
+    FideId,
+    #[error("player and color must be given together")]
+    Incomplete,
+}
+
+impl TryFrom<RawBroadcastsPlayerParam> for BroadcastsPlayerParam {
+    type Error = InvalidBroadcastsPlayer;
+
+    fn try_from(raw: RawBroadcastsPlayerParam) -> Result<Self, Self::Error> {
+        Ok(BroadcastsPlayerParam(match (raw.player, raw.color) {
+            (Some(player), Some(color)) => Some(BroadcastsPlayer {
+                fide_id: FideId::new(player).ok_or(InvalidBroadcastsPlayer::FideId)?,
+                color,
+            }),
+            (None, None) => None,
+            _ => return Err(InvalidBroadcastsPlayer::Incomplete),
+        }))
     }
 }
 

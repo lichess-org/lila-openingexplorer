@@ -2,7 +2,9 @@ use std::sync::Arc;
 
 use arrow_array::{
     Array, BinaryArray, DictionaryArray, FixedSizeBinaryArray, Int32Array, RecordBatch,
-    RecordBatchReader, StringArray, cast::AsArray, types::Int32Type,
+    RecordBatchReader, StringArray, UInt32Array,
+    cast::AsArray,
+    types::{Int32Type, UInt32Type},
 };
 use arrow_schema::{DataType, Schema};
 use bytes::{Buf, Bytes};
@@ -20,7 +22,7 @@ use parquet::{
 use shakmaty::{ByColor, KnownOutcome};
 
 use crate::packed::{
-    BorrowedEventInfo, BorrowedGamePlayer, BorrowedLichessGame, GameId, LaxDate, Rating,
+    BorrowedEventInfo, BorrowedGamePlayer, BorrowedLichessGame, FideId, GameId, LaxDate, Rating,
     RatingMode, Speed,
 };
 
@@ -242,6 +244,10 @@ struct EventColumns<'a> {
     event: &'a StringArray,
     site: &'a StringArray,
     round: &'a StringArray,
+    /// Missing from files without broadcast tags.
+    broadcast_name: Option<&'a StringArray>,
+    game_url: Option<&'a StringArray>,
+    fide_ids: ByColor<Option<&'a UInt32Array>>,
 }
 
 impl<'a> EventColumns<'a> {
@@ -251,6 +257,15 @@ impl<'a> EventColumns<'a> {
             event: string("event")?,
             site: string("site")?,
             round: string("round")?,
+            broadcast_name: string("broadcast_name"),
+            game_url: string("game_url"),
+            fide_ids: ByColor::new_with(|color| {
+                Some(
+                    batch
+                        .column_by_name(&format!("{color}_fide_id"))?
+                        .as_primitive::<UInt32Type>(),
+                )
+            }),
         })
     }
 
@@ -258,9 +273,16 @@ impl<'a> EventColumns<'a> {
     #[inline]
     fn get(&self, i: usize) -> Option<BorrowedEventInfo<'a>> {
         self.event.is_valid(i).then(|| BorrowedEventInfo {
-            event: self.event.value(i),
-            site: self.site.value(i),
-            round: self.round.value(i),
+            event: Some(self.event.value(i)).filter(|tag| !tag.is_empty()),
+            site: Some(self.site.value(i)).filter(|tag| !tag.is_empty()),
+            round: Some(self.round.value(i)).filter(|tag| !tag.is_empty()),
+            broadcast_name: optional_string(self.broadcast_name, i),
+            game_url: optional_string(self.game_url, i),
+            fide_ids: self.fide_ids.map(|array| {
+                array
+                    .filter(|array| array.is_valid(i))
+                    .map(|array| FideId::new(array.value(i)).expect("valid fide id"))
+            }),
         })
     }
 }
@@ -392,6 +414,13 @@ fn column<'a>(batch: &'a RecordBatch, name: &str) -> &'a dyn Array {
 }
 
 #[inline]
+fn optional_string(array: Option<&StringArray>, i: usize) -> Option<&str> {
+    array
+        .filter(|array| array.is_valid(i))
+        .map(|array| array.value(i))
+}
+
+#[inline]
 fn optional_int(array: &Int32Array, i: usize) -> Option<i32> {
     array.is_valid(i).then(|| array.value(i))
 }
@@ -437,14 +466,29 @@ mod tests {
     fn test_rows_match_generic_reader() {
         let mut columns = GameColumns::default();
         let event = EventInfo {
-            event: "Event".to_owned(),
-            site: "Site".to_owned(),
-            round: "1".to_owned(),
+            event: Some("Event".to_owned()),
+            site: Some("Site".to_owned()),
+            round: Some("1".to_owned()),
+            broadcast_name: None,
+            game_url: None,
+            fide_ids: ByColor::default(),
+        };
+        let broadcast = EventInfo {
+            event: Some("Event".to_owned()),
+            site: None,
+            round: Some("2.1".to_owned()),
+            broadcast_name: Some("Broadcast".to_owned()),
+            game_url: Some("https://lichess.org/broadcast/-/-/abcdefgh/ijklmnop".to_owned()),
+            fide_ids: ByColor {
+                white: FideId::new(1503014),
+                black: None,
+            },
         };
         for (game_id, title, speed, event) in [
             ("abcdefgh", Some("GM"), Some(Speed::Blitz), None),
             ("12345678", None, None, Some(event)),
             ("ABCDEFGH", Some("FM"), Some(Speed::Classical), None),
+            ("00000001", Some("IM"), Some(Speed::Rapid), Some(broadcast)),
         ] {
             columns.push(game_id.parse().unwrap(), game(title, speed, event));
         }
@@ -463,7 +507,7 @@ mod tests {
         let reader = GameReader::try_new(Bytes::from(file)).unwrap();
         assert_eq!(reader.num_row_groups(), 1);
         let batch = reader.read_games(0).unwrap();
-        assert_eq!(batch.len(), 3);
+        assert_eq!(batch.len(), 4);
 
         let expected: Vec<_> = columns.rows().collect();
         let actual: Vec<_> = batch.rows().collect();

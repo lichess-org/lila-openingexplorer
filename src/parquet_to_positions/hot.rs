@@ -74,7 +74,7 @@ impl Sample {
                                 continue;
                             };
                             months.insert(info.month);
-                            records += replayer.len() as u64;
+                            records += (replayer.len() * info.records_per_position()) as u64;
                             for hash in replayer.hashes_before(SAMPLE_PLIES) {
                                 *counts
                                     .entry(PositionKey::from_zobrist(hash, info.variant))

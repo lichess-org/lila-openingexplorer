@@ -45,6 +45,9 @@ struct Args {
     /// Base URL of the player explorer, for /player.
     #[arg(long, group = "servers")]
     player_url: Option<String>,
+    /// Base URL of the broadcasts explorer, for /broadcasts.
+    #[arg(long, group = "servers")]
+    broadcasts_url: Option<String>,
     /// Concurrent requests, across all targets.
     #[arg(long, default_value_t = 32)]
     concurrency: usize,
@@ -91,6 +94,7 @@ enum Kind {
     Lichess,
     Masters,
     Player,
+    Broadcasts,
 }
 
 impl Kind {
@@ -100,6 +104,7 @@ impl Kind {
             "/lichess" => Some(Kind::Lichess),
             "/masters" => Some(Kind::Masters),
             "/player" => Some(Kind::Player),
+            "/broadcasts" => Some(Kind::Broadcasts),
             _ => path
                 .strip_prefix("/masters/pgn/")
                 .filter(|id| id.parse::<GameId>().is_ok())
@@ -282,7 +287,9 @@ fn validate(body: &[u8]) -> Result<(), String> {
         };
         for game in games.as_array().ok_or("games not an array")? {
             let game = game.as_object().ok_or("game not an object")?;
-            game.get("id").and_then(Value::as_str).ok_or("missing id")?;
+            game.get("url")
+                .and_then(Value::as_str)
+                .ok_or("missing url")?;
             game.get("uci")
                 .and_then(Value::as_str)
                 .ok_or("missing uci")?;
@@ -523,6 +530,7 @@ async fn main() {
         (Kind::Lichess, "lichess", &args.lichess_url),
         (Kind::Masters, "masters", &args.masters_url),
         (Kind::Player, "player", &args.player_url),
+        (Kind::Broadcasts, "broadcasts", &args.broadcasts_url),
     ]
     .into_iter()
     .filter_map(|(kind, name, url)| {

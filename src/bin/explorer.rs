@@ -46,6 +46,8 @@ enum Command {
     /// Serves /player from a writable database of indexed
     /// players, created if missing.
     Player(PlayerArgs),
+    /// Serves /broadcasts from an ingested database of broadcast games.
+    Broadcasts(ServeArgs),
 }
 
 #[derive(Args)]
@@ -453,6 +455,7 @@ fn main() {
         Command::Lichess(args) => run(Kind::Lichess, args),
         Command::Masters(args) => run(Kind::Masters, args),
         Command::Player(args) => run_player(args),
+        Command::Broadcasts(args) => run(Kind::Broadcasts, args),
     }
 }
 

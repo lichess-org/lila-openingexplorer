@@ -42,6 +42,11 @@ fn utf8_tag(name: &str, value: RawTag<'_>) -> io::Result<String> {
         .map_err(|err| invalid(format!("invalid {name} tag: {err}")))
 }
 
+/// `None` for an unknown tag (`?` or empty).
+fn known_tag(tag: String) -> Option<String> {
+    Some(tag).filter(|tag| !tag.is_empty() && tag != "?")
+}
+
 fn elo_tag(name: &str, value: RawTag<'_>) -> io::Result<i32> {
     btoi::btoi(value.as_bytes()).map_err(|_| {
         invalid(format!(
@@ -186,7 +191,14 @@ impl ParsedMastersGame {
                 speed: None,
                 rating_mode: RatingMode::Rated,
                 setup,
-                event: Some(EventInfo { event, site, round }),
+                event: Some(EventInfo {
+                    event: known_tag(event),
+                    site: known_tag(site),
+                    round: known_tag(round),
+                    broadcast_name: None,
+                    game_url: None,
+                    fide_ids: ByColor::default(),
+                }),
                 moves: encoder.finish(),
             },
         ))

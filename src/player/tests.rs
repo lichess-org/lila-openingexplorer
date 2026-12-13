@@ -94,16 +94,9 @@ pub(super) fn arbitrary_game(
         pos.play_unchecked(m);
         positions.push(pos.clone());
     }
-    let mut id = [0u8; 8];
-    let digits = b"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
-    let mut x = n;
-    for c in id.iter_mut() {
-        *c = digits[(x % 62) as usize];
-        x /= 62;
-    }
     Ok((
         PlayerGame {
-            id: GameId::from_ascii(&id).unwrap(),
+            id: GameId::new(n).unwrap(),
             speed: Speed::from_bits(u.int_in_range(1..=6)?).unwrap(),
             mode: if u.arbitrary()? {
                 RatingMode::Rated

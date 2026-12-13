@@ -4,8 +4,6 @@ use arbitrary::{Arbitrary, Unstructured};
 use bitflags::bitflags;
 use btoi::btou;
 use bytes::{Buf, BufMut};
-use serde::Serialize;
-use serde_with::{TryFromInto, serde_as};
 use shakmaty::{
     ByColor, Color, KnownOutcome, Position,
     packed::{PackedSetup, PackedUciMove},
@@ -14,8 +12,8 @@ use shakmaty::{
 use thiserror::Error;
 
 use crate::packed::{
-    GameId, InvalidSetup, LaxDate, PackedMoves, Rating, RatingGroup, pack_bytes, pack_setup,
-    pack_string, unpack_bytes, unpack_setup, unpack_string,
+    FideId, GameId, InvalidSetup, LaxDate, PackedMoves, Rating, RatingGroup, pack_bytes,
+    pack_setup, pack_string, pack_uint, unpack_bytes, unpack_setup, unpack_string, unpack_uint,
 };
 
 pub fn unpack_uci_move<B: Buf>(buf: &mut B) -> PackedUciMove {
@@ -49,63 +47,107 @@ pub fn outcome_from_bits(bits: u8) -> Option<KnownOutcome> {
     })
 }
 
-/// Event tags of a game from an external collection (like the masters
-/// database).
-#[derive(Arbitrary, Debug, Clone, PartialEq, Eq)]
+/// Non-empty event tags of a game from an external collection (like the masters
+/// database or broadcasts).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EventInfo {
-    pub event: String,
-    pub site: String,
-    pub round: String,
+    pub event: Option<String>,
+    pub site: Option<String>,
+    pub round: Option<String>,
+    pub broadcast_name: Option<String>,
+    pub game_url: Option<String>,
+    pub fide_ids: ByColor<Option<FideId>>,
 }
 
 impl EventInfo {
     pub fn as_borrowed(&self) -> BorrowedEventInfo<'_> {
         BorrowedEventInfo {
-            event: &self.event,
-            site: &self.site,
-            round: &self.round,
+            event: self.event.as_deref(),
+            site: self.site.as_deref(),
+            round: self.round.as_deref(),
+            broadcast_name: self.broadcast_name.as_deref(),
+            game_url: self.game_url.as_deref(),
+            fide_ids: self.fide_ids,
         }
     }
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub struct BorrowedEventInfo<'a> {
-    pub event: &'a str,
-    pub site: &'a str,
-    pub round: &'a str,
+    pub event: Option<&'a str>,
+    pub site: Option<&'a str>,
+    pub round: Option<&'a str>,
+    pub broadcast_name: Option<&'a str>,
+    pub game_url: Option<&'a str>,
+    pub fide_ids: ByColor<Option<FideId>>,
 }
 
 impl<'a> BorrowedEventInfo<'a> {
-    fn pack<B: BufMut>(&self, buf: &mut B) {
-        pack_string(buf, self.event);
-        pack_string(buf, self.site);
-        pack_string(buf, self.round);
+    fn flags(&self) -> GameFlags {
+        let mut flags = GameFlags::EVENT;
+        flags.set(GameFlags::BROADCAST_NAME, self.broadcast_name.is_some());
+        flags.set(GameFlags::GAME_URL, self.game_url.is_some());
+        flags.set(
+            GameFlags::FIDE_IDS,
+            self.fide_ids.iter().any(Option::is_some),
+        );
+        flags
     }
 
-    fn unpack(buf: &mut &'a [u8]) -> Self {
+    fn pack<B: BufMut>(&self, buf: &mut B) {
+        pack_string(buf, self.event.unwrap_or_default());
+        pack_string(buf, self.site.unwrap_or_default());
+        pack_string(buf, self.round.unwrap_or_default());
+        if let Some(broadcast_name) = self.broadcast_name {
+            pack_string(buf, broadcast_name);
+        }
+        if let Some(game_url) = self.game_url {
+            pack_string(buf, game_url);
+        }
+        if self.fide_ids.iter().any(Option::is_some) {
+            for fide_id in self.fide_ids {
+                pack_uint(buf, u64::from(fide_id.map_or(0, FideId::get)));
+            }
+        }
+    }
+
+    fn unpack(buf: &mut &'a [u8], flags: GameFlags) -> Self {
         BorrowedEventInfo {
-            event: unpack_string(buf),
-            site: unpack_string(buf),
-            round: unpack_string(buf),
+            event: Some(unpack_string(buf)).filter(|tag| !tag.is_empty()),
+            site: Some(unpack_string(buf)).filter(|tag| !tag.is_empty()),
+            round: Some(unpack_string(buf)).filter(|tag| !tag.is_empty()),
+            broadcast_name: flags
+                .contains(GameFlags::BROADCAST_NAME)
+                .then(|| unpack_string(buf)),
+            game_url: flags
+                .contains(GameFlags::GAME_URL)
+                .then(|| unpack_string(buf)),
+            fide_ids: if flags.contains(GameFlags::FIDE_IDS) {
+                ByColor::new_with(|_| {
+                    FideId::new(u32::try_from(unpack_uint(buf)).expect("valid fide id"))
+                })
+            } else {
+                ByColor::default()
+            },
         }
     }
 
     pub fn into_owned(self) -> EventInfo {
         EventInfo {
-            event: self.event.to_owned(),
-            site: self.site.to_owned(),
-            round: self.round.to_owned(),
+            event: self.event.map(str::to_owned),
+            site: self.site.map(str::to_owned),
+            round: self.round.map(str::to_owned),
+            broadcast_name: self.broadcast_name.map(str::to_owned),
+            game_url: self.game_url.map(str::to_owned),
+            fide_ids: self.fide_ids,
         }
     }
 }
 
-#[serde_as]
-#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GamePlayer {
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     pub name: String,
-    #[serde_as(as = "Option<TryFromInto<i32>>")]
     pub rating: Option<Rating>,
 }
 
@@ -116,6 +158,22 @@ impl GamePlayer {
             name: &self.name,
             rating: self.rating,
         }
+    }
+}
+
+impl Arbitrary<'_> for EventInfo {
+    fn arbitrary(u: &mut Unstructured<'_>) -> arbitrary::Result<Self> {
+        let mut tag = || -> arbitrary::Result<Option<String>> {
+            Ok(Some(u.arbitrary::<String>()?).filter(|s| !s.is_empty()))
+        };
+        Ok(EventInfo {
+            event: tag()?,
+            site: tag()?,
+            round: tag()?,
+            broadcast_name: u.arbitrary()?,
+            game_url: u.arbitrary()?,
+            fide_ids: u.arbitrary()?,
+        })
     }
 }
 
@@ -186,7 +244,7 @@ impl Speed {
         })
     }
 
-    fn from_seconds_and_increment(seconds: u32, increment: u32) -> Speed {
+    pub(crate) fn from_seconds_and_increment(seconds: u32, increment: u32) -> Speed {
         let total = seconds.saturating_add(increment.saturating_mul(40));
 
         if total < 30 {
@@ -346,29 +404,40 @@ impl FromIterator<RatingMode> for RatingModes {
     }
 }
 
+bitflags! {
+    #[derive(Debug, Copy, Clone, PartialEq, Eq)]
+    pub struct GameFlags: u8 {
+        /// Stored with event tags (event, site, round).
+        const EVENT = 1 << 4;
+        /// Stored with the broadcast name.
+        const BROADCAST_NAME = 1 << 5;
+        /// Stored with the url of the game.
+        const GAME_URL = 1 << 6;
+        /// Stored with FIDE ids of the players.
+        const FIDE_IDS = 1 << 7;
+    }
+}
+
 /// Packs the speed into the low 3 bits (0 if missing), the rating mode
-/// into the next bit, and whether event tags follow into the bit after
-/// that.
+/// into the next bit, and `GameFlags` into the bits above.
 pub fn pack_game_flags<B: BufMut>(
     buf: &mut B,
     speed: Option<Speed>,
     rating_mode: RatingMode,
-    has_event: bool,
+    flags: GameFlags,
 ) {
-    buf.put_u8(
-        speed.map_or(0, Speed::bits) | (rating_mode.bits() << 3) | (u8::from(has_event) << 4),
-    );
+    buf.put_u8(speed.map_or(0, Speed::bits) | (rating_mode.bits() << 3) | flags.bits());
 }
 
-pub fn unpack_game_flags<B: Buf>(buf: &mut B) -> (Option<Speed>, RatingMode, bool) {
+pub fn unpack_game_flags<B: Buf>(buf: &mut B) -> (Option<Speed>, RatingMode, GameFlags) {
     let packed = buf.get_u8();
     let speed = match packed & 0b111 {
         0 => None,
         bits => Some(Speed::from_bits(bits).expect("valid speed")),
     };
     let rating_mode = RatingMode::from_bits((packed >> 3) & 1).expect("valid rating mode");
-    let has_event = (packed >> 4) & 1 != 0;
-    (speed, rating_mode, has_event)
+    let flags = GameFlags::from_bits(packed & !0b1111).expect("valid game flags");
+    (speed, rating_mode, flags)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -496,9 +565,11 @@ impl<'a> BorrowedLichessGame<'a> {
         };
         let date = LaxDate::unpack(&mut buf);
         let outcome = outcome_from_bits(buf.get_u8()).expect("valid outcome");
-        let (speed, rating_mode, has_event) = unpack_game_flags(&mut buf);
+        let (speed, rating_mode, flags) = unpack_game_flags(&mut buf);
         let setup = Some(unpack_bytes(&mut buf)).filter(|setup| !setup.is_empty());
-        let event = has_event.then(|| BorrowedEventInfo::unpack(&mut buf));
+        let event = flags
+            .contains(GameFlags::EVENT)
+            .then(|| BorrowedEventInfo::unpack(&mut buf, flags));
         BorrowedLichessGame {
             players,
             date,
@@ -544,12 +615,23 @@ impl<'a> BorrowedLichessGame<'a> {
         RatingGroup::select_game(self.ratings_or_default())
     }
 
+    pub fn fide_ids(&self) -> ByColor<Option<FideId>> {
+        self.event.map(|event| event.fide_ids).unwrap_or_default()
+    }
+
     pub fn pack_entire<B: BufMut>(&self, buf: &mut B) {
         self.players.white.pack(buf);
         self.players.black.pack(buf);
         self.date.pack(buf);
         buf.put_u8(outcome_bits(self.outcome));
-        pack_game_flags(buf, self.speed, self.rating_mode, self.event.is_some());
+        pack_game_flags(
+            buf,
+            self.speed,
+            self.rating_mode,
+            self.event
+                .as_ref()
+                .map_or(GameFlags::empty(), BorrowedEventInfo::flags),
+        );
         pack_bytes(buf, self.setup.unwrap_or(b""));
         if let Some(event) = self.event {
             event.pack(buf);

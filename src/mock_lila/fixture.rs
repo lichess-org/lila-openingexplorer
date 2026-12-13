@@ -459,16 +459,9 @@ pub fn write_synthetic(
             };
             let white = next() % 2 == 0;
             id += 1;
-            let mut digits = [b'0'; 8];
-            let mut n = id + p as u64 * 1_000_000;
-            for d in digits.iter_mut().rev() {
-                *d = b"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
-                    [(n % 62) as usize];
-                n /= 62;
-            }
             let game = FixtureGame {
                 created_at: start + g as u64 * 3_600_000,
-                id: GameId::from_ascii(&digits).expect("game id"),
+                id: GameId::new(id + p as u64 * 1_000_000).expect("game id"),
                 variant: LilaVariant::Standard,
                 speed: Speed::from_bits(1 + (next() % 6) as u8).expect("speed"),
                 outcome: match next() % 3 {

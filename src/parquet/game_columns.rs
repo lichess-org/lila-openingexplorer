@@ -2,7 +2,7 @@ use std::{io::Write, iter, sync::Arc};
 
 use bytes::Bytes;
 use parquet::{
-    basic::{Compression, LogicalType, Repetition, Type as PhysicalType},
+    basic::{Compression, IntType, LogicalType, Repetition, Type as PhysicalType},
     data_type::{ByteArray, ByteArrayType, FixedLenByteArray, FixedLenByteArrayType, Int32Type},
     file::{
         properties::{EnabledStatistics, WriterProperties, WriterPropertiesBuilder},
@@ -15,8 +15,8 @@ use shakmaty::{ByColor, KnownOutcome};
 
 use crate::{
     packed::{
-        BorrowedEventInfo, BorrowedGamePlayer, BorrowedLichessGame, GameId, GamePlayer, LaxDate,
-        LichessGame, Rating, RatingMode, Speed,
+        BorrowedEventInfo, BorrowedGamePlayer, BorrowedLichessGame, FideId, GameId, GamePlayer,
+        LaxDate, LichessGame, Rating, RatingMode, Speed,
     },
     parquet::{OptionalColumn, RequiredColumn},
 };
@@ -128,10 +128,16 @@ pub struct GameColumns {
     event: OptionalColumn<ByteArrayType>, // 15
     site: OptionalColumn<ByteArrayType>,  // 16
     round: OptionalColumn<ByteArrayType>, // 17
+    // Broadcast tags of event info. Missing entirely from older files.
+    broadcast_name: OptionalColumn<ByteArrayType>, // 18
+    game_url: OptionalColumn<ByteArrayType>,       // 19
+    fide_ids: ByColor<OptionalColumn<Int32Type>>,  // 20 / 21 (unsigned)
 }
 
 /// Number of columns of files without event tags.
 const COLUMNS_WITHOUT_EVENT: usize = 15;
+/// Number of columns of files without broadcast tags.
+const COLUMNS_WITHOUT_BROADCAST: usize = 18;
 
 impl GameColumns {
     pub fn is_empty(&self) -> bool {
@@ -157,6 +163,10 @@ impl GameColumns {
         self.event.clear();
         self.site.clear();
         self.round.clear();
+        self.broadcast_name.clear();
+        self.game_url.clear();
+        self.fide_ids.white.clear();
+        self.fide_ids.black.clear();
     }
 
     pub fn reserve(&mut self, additional: usize) {
@@ -174,6 +184,10 @@ impl GameColumns {
         self.event.reserve(additional);
         self.site.reserve(additional);
         self.round.reserve(additional);
+        self.broadcast_name.reserve(additional);
+        self.game_url.reserve(additional);
+        self.fide_ids.white.reserve(additional);
+        self.fide_ids.black.reserve(additional);
     }
 
     pub fn append(&mut self, other: &mut GameColumns) {
@@ -191,6 +205,10 @@ impl GameColumns {
         self.event.append(&mut other.event);
         self.site.append(&mut other.site);
         self.round.append(&mut other.round);
+        self.broadcast_name.append(&mut other.broadcast_name);
+        self.game_url.append(&mut other.game_url);
+        self.fide_ids.white.append(&mut other.fide_ids.white);
+        self.fide_ids.black.append(&mut other.fide_ids.black);
     }
 
     pub fn rows(&self) -> impl Iterator<Item = (GameId, BorrowedLichessGame<'_>)> {
@@ -208,6 +226,9 @@ impl GameColumns {
         let mut event = self.event.iter();
         let mut site = self.site.iter();
         let mut round = self.round.iter();
+        let mut broadcast_name = self.broadcast_name.iter();
+        let mut game_url = self.game_url.iter();
+        let mut fide_ids = self.fide_ids.as_ref().map(OptionalColumn::iter);
         iter::from_fn(move || {
             Some((
                 GameId::unpack(&mut game_id.next()?.data()),
@@ -244,18 +265,32 @@ impl GameColumns {
                         .expect("setup")
                         .map(ByteArray::data)
                         .filter(|bytes| !bytes.is_empty()),
-                    event: match (
-                        event.next().expect("event"),
-                        site.next().expect("site"),
-                        round.next().expect("round"),
-                    ) {
-                        (Some(event), Some(site), Some(round)) => Some(BorrowedEventInfo {
-                            event: utf8(event),
-                            site: utf8(site),
-                            round: utf8(round),
-                        }),
-                        (None, None, None) => None,
-                        _ => panic!("partial event info"),
+                    event: {
+                        let broadcast_name =
+                            broadcast_name.next().expect("broadcast_name").map(utf8);
+                        let game_url = game_url.next().expect("game_url").map(utf8);
+                        let fide_ids = fide_ids.as_mut().map(|fide_ids| {
+                            fide_ids
+                                .next()
+                                .expect("fide_id")
+                                .map(|&id| FideId::new(id as u32).expect("valid fide id"))
+                        });
+                        match (
+                            event.next().expect("event"),
+                            site.next().expect("site"),
+                            round.next().expect("round"),
+                        ) {
+                            (Some(event), Some(site), Some(round)) => Some(BorrowedEventInfo {
+                                event: Some(utf8(event)).filter(|tag| !tag.is_empty()),
+                                site: Some(utf8(site)).filter(|tag| !tag.is_empty()),
+                                round: Some(utf8(round)).filter(|tag| !tag.is_empty()),
+                                broadcast_name,
+                                game_url,
+                                fide_ids,
+                            }),
+                            (None, None, None) => None,
+                            _ => panic!("partial event info"),
+                        }
                     },
                     moves: moves.next().expect("moves").data(),
                 },
@@ -292,17 +327,35 @@ impl GameColumns {
 
         match game.event {
             Some(event) => {
-                self.event
-                    .push(Some(ByteArray::from(event.event.into_bytes())));
-                self.site
-                    .push(Some(ByteArray::from(event.site.into_bytes())));
-                self.round
-                    .push(Some(ByteArray::from(event.round.into_bytes())));
+                for (column, tag) in [
+                    (&mut self.event, event.event),
+                    (&mut self.site, event.site),
+                    (&mut self.round, event.round),
+                ] {
+                    column.push(Some(ByteArray::from(tag.unwrap_or_default().into_bytes())));
+                }
+                self.broadcast_name.push(
+                    event
+                        .broadcast_name
+                        .map(|name| ByteArray::from(name.into_bytes())),
+                );
+                self.game_url
+                    .push(event.game_url.map(|url| ByteArray::from(url.into_bytes())));
+                self.fide_ids
+                    .white
+                    .push(event.fide_ids.white.map(|id| id.get() as i32));
+                self.fide_ids
+                    .black
+                    .push(event.fide_ids.black.map(|id| id.get() as i32));
             }
             None => {
                 self.event.push(None);
                 self.site.push(None);
                 self.round.push(None);
+                self.broadcast_name.push(None);
+                self.game_url.push(None);
+                self.fide_ids.white.push(None);
+                self.fide_ids.black.push(None);
             }
         }
     }
@@ -329,6 +382,10 @@ impl GameColumns {
         self.event.write_column(&mut row_group)?;
         self.site.write_column(&mut row_group)?;
         self.round.write_column(&mut row_group)?;
+        self.broadcast_name.write_column(&mut row_group)?;
+        self.game_url.write_column(&mut row_group)?;
+        self.fide_ids.white.write_column(&mut row_group)?;
+        self.fide_ids.black.write_column(&mut row_group)?;
         row_group.close()?;
         Ok(())
     }
@@ -354,6 +411,19 @@ impl GameColumns {
                 self.event.push(None);
                 self.site.push(None);
                 self.round.push(None);
+            }
+        }
+        if reader.num_columns() > COLUMNS_WITHOUT_BROADCAST {
+            self.broadcast_name.read_column(reader, 18)?;
+            self.game_url.read_column(reader, 19)?;
+            self.fide_ids.white.read_column(reader, 20)?;
+            self.fide_ids.black.read_column(reader, 21)?;
+        } else {
+            for _ in 0..self.moves.len() {
+                self.broadcast_name.push(None);
+                self.game_url.push(None);
+                self.fide_ids.white.push(None);
+                self.fide_ids.black.push(None);
             }
         }
         Ok(())
@@ -400,6 +470,20 @@ impl GameColumns {
             .scatter(&partitions, &mut project(targets, |t| &mut t.site));
         self.round
             .scatter(&partitions, &mut project(targets, |t| &mut t.round));
+        self.broadcast_name.scatter(
+            &partitions,
+            &mut project(targets, |t| &mut t.broadcast_name),
+        );
+        self.game_url
+            .scatter(&partitions, &mut project(targets, |t| &mut t.game_url));
+        self.fide_ids.white.scatter(
+            &partitions,
+            &mut project(targets, |t| &mut t.fide_ids.white),
+        );
+        self.fide_ids.black.scatter(
+            &partitions,
+            &mut project(targets, |t| &mut t.fide_ids.black),
+        );
     }
 
     pub fn schema() -> TypePtr {
@@ -424,6 +508,10 @@ impl GameColumns {
                     string("event", Repetition::OPTIONAL),
                     string("site", Repetition::OPTIONAL),
                     string("round", Repetition::OPTIONAL),
+                    string("broadcast_name", Repetition::OPTIONAL),
+                    string("game_url", Repetition::OPTIONAL),
+                    uint32("white_fide_id", Repetition::OPTIONAL),
+                    uint32("black_fide_id", Repetition::OPTIONAL),
                 ])
                 .build()
                 .expect("group type"),
@@ -482,6 +570,18 @@ fn string(name: &str, repetition: Repetition) -> TypePtr {
 
 fn int32(name: &str, repetition: Repetition) -> TypePtr {
     primitive(name, PhysicalType::INT32, None, repetition)
+}
+
+fn uint32(name: &str, repetition: Repetition) -> TypePtr {
+    primitive(
+        name,
+        PhysicalType::INT32,
+        Some(LogicalType::Integer(IntType {
+            bit_width: 32,
+            is_signed: false,
+        })),
+        repetition,
+    )
 }
 
 fn binary(name: &str, repetition: Repetition) -> TypePtr {

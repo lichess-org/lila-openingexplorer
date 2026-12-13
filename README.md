@@ -4,9 +4,10 @@ Opening explorer for lichess.org, indexing billions of
 chess games (currently ~500 billion positions from rated games across all
 variants, and growing). Featuring:
 
-* `/masters`, a database of master games
 * `/lichess`, [rated games from Lichess itself](https://database.lichess.org/)
+* `/masters`, a database of master games
 * `/player`, an on-demand database of [openings by player](https://lichess.org/@/lichess/blog/announcing-the-personal-opening-explorer/YXMPxxMA)
+* `/broadcasts` (experimental), over-the-board games relayed by [Lichess broadcasts](https://lichess.org/broadcast)
 * [Curated opening names](https://github.com/lichess-org/chess-openings)
 
 ## API
@@ -51,6 +52,7 @@ database must be on the same file system as its SSTs:
 ```sh
 $B/explorer ingest --if-missing --db /data/hdd/lichess/db/2026-11-v2 --sst /data/hdd/lichess/bucket/2026-11-v2
 $B/explorer ingest --if-missing --db /data/hdd/masters/db/2026-11 --sst /data/hdd/masters/sst/2026-11
+$B/explorer ingest --if-missing --db /data/hdd/broadcasts/db/2026-11 --sst /data/hdd/broadcasts/sst/2026-11
 ```
 
 Serve them:
@@ -67,7 +69,7 @@ $B/explorer lichess --db /data/hdd/lichess/db/2026-11-v2 \
 $B/explorer masters --db /data/hdd/masters/db/2026-11 \
     --bind 127.0.0.1:9003 --admin-bind 127.0.0.1:9103 \
     --cors \
-    --cache 4g \
+    --cache 5g --direct-reads \
     --blocking-threads 12
 ```
 
@@ -80,13 +82,24 @@ $B/explorer player --db /data/ssd/player/db \
     --lila-bearer-file /etc/explorer-bearer
 ```
 
+```sh
+$B/explorer broadcasts --db /data/hdd/broadcasts/db/2026-11 \
+    --bind 127.0.0.1:9005 --admin-bind 127.0.0.1:9105 \
+    --cors \
+    --cache 5g --direct-reads \
+    --blocking-threads 6
+```
+
 Important options:
 
-* `--cache`: Block caches total only 24 GiB, so that most RAM is page cache.
+* `--cache`: Block caches total only 30 GiB, so that most RAM is page cache.
+  The small masters and broadcasts databases fit entirely (data blocks 4.2
+  and 4.6 GiB uncompressed as of 2026-11).
   As long as meta data is cached, the page cache (compressed blocks) saves
   about as many disk reads per GiB as the block cache, survives restarts,
   and leaves room for a second lichess instance during the monthly switch.
-  No `--direct-reads` to use page cache.
+  No `--direct-reads` for lichess to use page cache. Masters and
+  broadcasts fit their block caches, so page cache would only duplicate.
 * `--pin-metadata`: Loads and pins all index and filter blocks at startup
   (~1 min on the HDDs, 10.2 GiB as of 2026-11, growing with the number of
   games), so that a lookup needs at most one data block read. +30%
@@ -216,7 +229,7 @@ satisfied with indexing games ~2x faster than they were being played.
 But it allows iterating and actually testing new ideas, leading to overall
 better performance after all.
 
-### Read-only masters and lichess dbs
+### Read-only lichess, masters and broadcasts dbs
 
 **`games`**: Game meta data and `PackedMoves`, indexing by internal
 `GameIndex`.
