@@ -2,7 +2,9 @@ use std::sync::Arc;
 
 use arrow_array::{
     Array, BinaryArray, DictionaryArray, FixedSizeBinaryArray, Int32Array, RecordBatch,
-    RecordBatchReader, StringArray, cast::AsArray, types::Int32Type,
+    RecordBatchReader, StringArray, UInt32Array,
+    cast::AsArray,
+    types::{Int32Type, UInt32Type},
 };
 use arrow_schema::{DataType, Schema};
 use bytes::{Buf, Bytes};
@@ -20,7 +22,7 @@ use parquet::{
 use shakmaty::{ByColor, KnownOutcome};
 
 use crate::packed::{
-    BorrowedEventInfo, BorrowedGamePlayer, BorrowedLichessGame, GameId, LaxDate, Rating,
+    BorrowedEventInfo, BorrowedGamePlayer, BorrowedLichessGame, FideId, GameId, LaxDate, Rating,
     RatingMode, Speed,
 };
 
@@ -245,6 +247,7 @@ struct EventColumns<'a> {
     /// Missing from files without broadcast tags.
     broadcast_name: Option<&'a StringArray>,
     game_url: Option<&'a StringArray>,
+    fide_ids: ByColor<Option<&'a UInt32Array>>,
 }
 
 impl<'a> EventColumns<'a> {
@@ -256,6 +259,13 @@ impl<'a> EventColumns<'a> {
             round: string("round")?,
             broadcast_name: string("broadcast_name"),
             game_url: string("game_url"),
+            fide_ids: ByColor::new_with(|color| {
+                Some(
+                    batch
+                        .column_by_name(&format!("{color}_fide_id"))?
+                        .as_primitive::<UInt32Type>(),
+                )
+            }),
         })
     }
 
@@ -268,6 +278,11 @@ impl<'a> EventColumns<'a> {
             round: Some(self.round.value(i)).filter(|tag| !tag.is_empty()),
             broadcast_name: optional_string(self.broadcast_name, i),
             game_url: optional_string(self.game_url, i),
+            fide_ids: self.fide_ids.map(|array| {
+                array
+                    .filter(|array| array.is_valid(i))
+                    .map(|array| FideId::new(array.value(i)).expect("valid fide id"))
+            }),
         })
     }
 }
@@ -456,6 +471,7 @@ mod tests {
             round: Some("1".to_owned()),
             broadcast_name: None,
             game_url: None,
+            fide_ids: ByColor::default(),
         };
         let broadcast = EventInfo {
             event: Some("Event".to_owned()),
@@ -463,6 +479,10 @@ mod tests {
             round: Some("2.1".to_owned()),
             broadcast_name: Some("Broadcast".to_owned()),
             game_url: Some("https://lichess.org/broadcast/-/-/abcdefgh/ijklmnop".to_owned()),
+            fide_ids: ByColor {
+                white: FideId::new(1503014),
+                black: None,
+            },
         };
         for (game_id, title, speed, event) in [
             ("abcdefgh", Some("GM"), Some(Speed::Blitz), None),

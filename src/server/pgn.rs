@@ -127,6 +127,7 @@ mod tests {
                 round: Some("23"),
                 broadcast_name: None,
                 game_url: None,
+                fide_ids: ByColor::default(),
             }),
             moves: &moves.0,
         };

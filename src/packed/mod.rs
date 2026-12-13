@@ -3,6 +3,7 @@ mod bytes;
 mod cold;
 mod color;
 mod entry;
+mod fide_id;
 mod game;
 mod game_id;
 mod game_index;
@@ -22,6 +23,7 @@ pub use entry::{
     EntryView, GAMES_PER_CELL, GroupCells, GroupHeader, GroupView, GroupViews, LichessEntry,
     PlayerEntry, PlayerGroupHeader, SUBTOTAL_MIN_MONTHS, SubStats,
 };
+pub use fide_id::FideId;
 pub use game::{
     BOT_TITLE, BorrowedEventInfo, BorrowedGamePlayer, BorrowedLichessGame, EventInfo, GameFlags,
     GamePlayer, InvalidRatingMode, InvalidSpeed, LichessGame, RatingMode, RatingModes, Speed,

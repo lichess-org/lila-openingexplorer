@@ -4,8 +4,6 @@ use arbitrary::{Arbitrary, Unstructured};
 use bitflags::bitflags;
 use btoi::btou;
 use bytes::{Buf, BufMut};
-use serde::Serialize;
-use serde_with::{TryFromInto, serde_as};
 use shakmaty::{
     ByColor, Color, KnownOutcome, Position,
     packed::{PackedSetup, PackedUciMove},
@@ -14,8 +12,8 @@ use shakmaty::{
 use thiserror::Error;
 
 use crate::packed::{
-    GameId, InvalidSetup, LaxDate, PackedMoves, Rating, RatingGroup, pack_bytes, pack_setup,
-    pack_string, unpack_bytes, unpack_setup, unpack_string,
+    FideId, GameId, InvalidSetup, LaxDate, PackedMoves, Rating, RatingGroup, pack_bytes,
+    pack_setup, pack_string, pack_uint, unpack_bytes, unpack_setup, unpack_string, unpack_uint,
 };
 
 pub fn unpack_uci_move<B: Buf>(buf: &mut B) -> PackedUciMove {
@@ -58,6 +56,7 @@ pub struct EventInfo {
     pub round: Option<String>,
     pub broadcast_name: Option<String>,
     pub game_url: Option<String>,
+    pub fide_ids: ByColor<Option<FideId>>,
 }
 
 impl EventInfo {
@@ -68,6 +67,7 @@ impl EventInfo {
             round: self.round.as_deref(),
             broadcast_name: self.broadcast_name.as_deref(),
             game_url: self.game_url.as_deref(),
+            fide_ids: self.fide_ids,
         }
     }
 }
@@ -79,6 +79,7 @@ pub struct BorrowedEventInfo<'a> {
     pub round: Option<&'a str>,
     pub broadcast_name: Option<&'a str>,
     pub game_url: Option<&'a str>,
+    pub fide_ids: ByColor<Option<FideId>>,
 }
 
 impl<'a> BorrowedEventInfo<'a> {
@@ -86,6 +87,10 @@ impl<'a> BorrowedEventInfo<'a> {
         let mut flags = GameFlags::EVENT;
         flags.set(GameFlags::BROADCAST_NAME, self.broadcast_name.is_some());
         flags.set(GameFlags::GAME_URL, self.game_url.is_some());
+        flags.set(
+            GameFlags::FIDE_IDS,
+            self.fide_ids.iter().any(Option::is_some),
+        );
         flags
     }
 
@@ -98,6 +103,11 @@ impl<'a> BorrowedEventInfo<'a> {
         }
         if let Some(game_url) = self.game_url {
             pack_string(buf, game_url);
+        }
+        if self.fide_ids.iter().any(Option::is_some) {
+            for fide_id in self.fide_ids {
+                pack_uint(buf, u64::from(fide_id.map_or(0, FideId::get)));
+            }
         }
     }
 
@@ -112,6 +122,13 @@ impl<'a> BorrowedEventInfo<'a> {
             game_url: flags
                 .contains(GameFlags::GAME_URL)
                 .then(|| unpack_string(buf)),
+            fide_ids: if flags.contains(GameFlags::FIDE_IDS) {
+                ByColor::new_with(|_| {
+                    FideId::new(u32::try_from(unpack_uint(buf)).expect("valid fide id"))
+                })
+            } else {
+                ByColor::default()
+            },
         }
     }
 
@@ -122,17 +139,15 @@ impl<'a> BorrowedEventInfo<'a> {
             round: self.round.map(str::to_owned),
             broadcast_name: self.broadcast_name.map(str::to_owned),
             game_url: self.game_url.map(str::to_owned),
+            fide_ids: self.fide_ids,
         }
     }
 }
 
-#[serde_as]
-#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GamePlayer {
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     pub name: String,
-    #[serde_as(as = "Option<TryFromInto<i32>>")]
     pub rating: Option<Rating>,
 }
 
@@ -157,6 +172,7 @@ impl Arbitrary<'_> for EventInfo {
             round: tag()?,
             broadcast_name: u.arbitrary()?,
             game_url: u.arbitrary()?,
+            fide_ids: u.arbitrary()?,
         })
     }
 }
@@ -397,6 +413,8 @@ bitflags! {
         const BROADCAST_NAME = 1 << 5;
         /// Stored with the url of the game.
         const GAME_URL = 1 << 6;
+        /// Stored with FIDE ids of the players.
+        const FIDE_IDS = 1 << 7;
     }
 }
 

@@ -6,6 +6,9 @@ properties:
   title:
     type: string
     description: Title of the player, if any
+  fideId:
+    type: integer
+    description: FIDE id of the player, if known
   rating:
     type: [integer, "null"]
     description: Rating of the player, if known (mostly FIDE ratings)

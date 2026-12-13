@@ -14,8 +14,8 @@ use crate::{
     },
     lila_variant::LilaVariant,
     packed::{
-        EventInfo, GamePlayer, LaxDate, LichessGame, Month, PackedMoves, Rating, RatingMode,
-        pack_setup,
+        EventInfo, FideId, GamePlayer, LaxDate, LichessGame, Month, PackedMoves, Rating,
+        RatingMode, pack_setup,
     },
 };
 
@@ -83,7 +83,7 @@ pub struct ParsedBroadcastGame {
     round: Option<String>,
     players: ByColor<Option<String>>,
     elos: ByColor<Option<Rating>>,
-    fide_ids: ByColor<bool>,
+    fide_ids: ByColor<Option<FideId>>,
     titles: ByColor<Option<String>>,
     bot: bool,
     result: Option<KnownOutcome>,
@@ -168,8 +168,8 @@ fn rating(value: &[u8]) -> Option<Rating> {
         .and_then(|elo| Rating::try_from(elo).ok())
 }
 
-fn fide_id(value: &[u8]) -> bool {
-    btoi::btou::<u64>(value).is_ok_and(|id| id > 0)
+fn fide_id(value: &[u8]) -> Option<FideId> {
+    btoi::btou(value).ok().and_then(FideId::new)
 }
 
 fn title(value: RawTag<'_>) -> Option<String> {
@@ -324,8 +324,8 @@ impl ParsedBroadcastGame {
         let mut elos = self.elos;
         let mut dropped_ratings = 0;
         if dump_month.is_some_and(|month| month >= fide_ids_since()) {
-            for (elo, has_fide_id) in elos.iter_mut().zip(self.fide_ids) {
-                if !has_fide_id && elo.take().is_some() {
+            for (elo, fide_id) in elos.iter_mut().zip(self.fide_ids) {
+                if fide_id.is_none() && elo.take().is_some() {
                     dropped_ratings += 1;
                 }
             }
@@ -362,6 +362,7 @@ impl ParsedBroadcastGame {
                 round: self.round,
                 broadcast_name: self.broadcast_name,
                 game_url: Some(url),
+                fide_ids: self.fide_ids,
             }),
             moves: encoder.finish(),
         };
@@ -651,6 +652,13 @@ mod tests {
                 .into_game(month)
                 .unwrap();
             let players = converted.game.players;
+            assert_eq!(
+                converted.game.event.unwrap().fide_ids,
+                ByColor {
+                    white: FideId::new(1503014),
+                    black: None,
+                }
+            );
             (
                 players.white.rating.map(i32::from),
                 players.black.rating.map(i32::from),

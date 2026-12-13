@@ -26,10 +26,12 @@ value:
           "winner": null,
           "black": {
             "name": "Rosicki, Marcin",
+            "fideId": 1127071,
             "rating": 2041
           },
           "white": {
             "name": "Korbal, Arkadiusz",
+            "fideId": 1133837,
             "rating": 2115
           },
           "year": 2026,
@@ -50,10 +52,12 @@ value:
         "speed": "blitz",
         "black": {
           "name": "Burgos Munoz, Harold Andres",
+          "fideId": 4497660,
           "rating": 1921
         },
         "white": {
           "name": "Garnica Hincapie, Diego Felipe",
+          "fideId": 144468822,
           "rating": null
         },
         "year": 2026,
@@ -69,10 +73,12 @@ value:
         "winner": "white",
         "black": {
           "name": "Kaiser, Juan Zenon",
+          "fideId": 1376330,
           "rating": 1676
         },
         "white": {
           "name": "Phung, Felix",
+          "fideId": 1359274,
           "rating": 1919
         },
         "year": 2026,
@@ -92,11 +98,13 @@ value:
         "black": {
           "title": "GM",
           "name": "Gupta, Abhijeet",
+          "fideId": 5010608,
           "rating": 2544
         },
         "white": {
           "title": "GM",
           "name": "Iniyan, Pa",
+          "fideId": 25002767,
           "rating": 2591
         },
         "year": 2026,
@@ -114,11 +122,13 @@ value:
         "black": {
           "title": "GM",
           "name": "Iniyan, Pa",
+          "fideId": 25002767,
           "rating": 2591
         },
         "white": {
           "title": "FM",
           "name": "Munkhbayar, Gijir",
+          "fideId": 4901584,
           "rating": 2119
         },
         "year": 2026,
@@ -135,11 +145,13 @@ value:
         "black": {
           "title": "FM",
           "name": "Diachek, Andrii",
+          "fideId": 34106499,
           "rating": 2294
         },
         "white": {
           "title": "IM",
           "name": "Zylka, Stanislaw",
+          "fideId": 1189654,
           "rating": 2360
         },
         "year": 2026,
@@ -155,10 +167,12 @@ value:
         "winner": null,
         "black": {
           "name": "Rosicki, Marcin",
+          "fideId": 1127071,
           "rating": 2041
         },
         "white": {
           "name": "Korbal, Arkadiusz",
+          "fideId": 1133837,
           "rating": 2115
         },
         "year": 2026,

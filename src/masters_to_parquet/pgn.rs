@@ -197,6 +197,7 @@ impl ParsedMastersGame {
                     round: known_tag(round),
                     broadcast_name: None,
                     game_url: None,
+                    fide_ids: ByColor::default(),
                 }),
                 moves: encoder.finish(),
             },

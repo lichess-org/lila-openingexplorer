@@ -1,11 +1,11 @@
 use serde::Serialize;
 use serde_with::{DisplayFromStr, TryFromInto, serde_as};
-use shakmaty::{Color, san::SanPlus, uci::UciMove};
+use shakmaty::{ByColor, Color, san::SanPlus, uci::UciMove};
 
 use crate::{
     packed::{
-        BorrowedEventInfo, BorrowedLichessGame, GameId, GamePlayer, Month, Rating, RatingMode,
-        Speed, SubStats,
+        BorrowedEventInfo, BorrowedGamePlayer, BorrowedLichessGame, FideId, GameId, Month, Rating,
+        RatingMode, Speed, SubStats,
     },
     server::{app::Kind, openings::Opening},
 };
@@ -35,6 +35,30 @@ impl From<BorrowedEventInfo<'_>> for ExplorerEvent {
 
 #[serde_as]
 #[derive(Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ExplorerGamePlayer {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fide_id: Option<FideId>,
+    #[serde_as(as = "Option<TryFromInto<i32>>")]
+    pub rating: Option<Rating>,
+}
+
+impl ExplorerGamePlayer {
+    fn new(player: BorrowedGamePlayer<'_>, fide_id: Option<FideId>) -> ExplorerGamePlayer {
+        ExplorerGamePlayer {
+            title: player.title.map(str::to_owned),
+            name: player.name.to_owned(),
+            fide_id,
+            rating: player.rating,
+        }
+    }
+}
+
+#[serde_as]
+#[derive(Serialize, Debug, Clone)]
 pub struct ExplorerGame {
     #[serde_as(as = "Option<DisplayFromStr>")]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -48,8 +72,8 @@ pub struct ExplorerGame {
     #[serde_as(as = "Option<DisplayFromStr>")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mode: Option<RatingMode>,
-    pub black: GamePlayer,
-    pub white: GamePlayer,
+    pub black: ExplorerGamePlayer,
+    pub white: ExplorerGamePlayer,
     pub year: u32,
     #[serde_as(as = "Option<DisplayFromStr>")]
     pub month: Option<Month>,
@@ -70,6 +94,10 @@ impl ExplorerGame {
                     .to_owned(),
             ),
         };
+        let fide_ids = match kind {
+            Kind::Broadcasts => game.event.map(|event| event.fide_ids).unwrap_or_default(),
+            Kind::Lichess | Kind::Masters => ByColor::default(),
+        };
         ExplorerGame {
             id,
             url,
@@ -79,8 +107,8 @@ impl ExplorerGame {
                 Kind::Lichess | Kind::Broadcasts => game.speed,
             },
             mode: (kind == Kind::Lichess).then_some(game.rating_mode),
-            black: game.players.black.into_owned(),
-            white: game.players.white.into_owned(),
+            black: ExplorerGamePlayer::new(game.players.black, fide_ids.black),
+            white: ExplorerGamePlayer::new(game.players.white, fide_ids.white),
             year: game.date.year(),
             month: match kind {
                 // Lichess games always have a month.
