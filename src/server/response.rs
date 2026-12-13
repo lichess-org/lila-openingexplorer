@@ -198,4 +198,12 @@ pub struct ExplorerResponse {
     pub opening: Option<Opening>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub history: Option<Vec<HistoryEntry>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub queue_position: Option<u64>,
+}
+
+impl ExplorerResponse {
+    pub fn total_games(&self) -> u64 {
+        self.total.white + self.total.draws + self.total.black
+    }
 }

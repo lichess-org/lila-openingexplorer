@@ -445,6 +445,7 @@ impl AppState {
                     })
                     .collect()
             }),
+            queue_position: None,
         };
         Ok(Bytes::from(
             serde_json::to_vec(&response).expect("serialize"),
@@ -513,6 +514,7 @@ impl AppState {
             top_games: Some(top_games),
             opening,
             history: None,
+            queue_position: None,
         };
         Ok(Bytes::from(
             serde_json::to_vec(&response).expect("serialize"),

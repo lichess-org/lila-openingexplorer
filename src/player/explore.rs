@@ -1,17 +1,15 @@
 use std::cmp::Reverse;
 
-use serde::Serialize;
-use serde_with::{DisplayFromStr, serde_as};
-use shakmaty::{Color, packed::PackedUciMove, san::SanPlus, uci::UciMove};
+use shakmaty::{Color, packed::PackedUciMove};
 
 use crate::{
-    packed::{EntryView, GameId, Month, PlayerGroupHeader, RatingMode, Speed, SubStats},
+    packed::{EntryView, PlayerGroupHeader, SubStats},
     player::{
         game::PlayerGame,
         keys::PlayerGameIndex,
         query::{PlayerFilter, PlayerLimits},
     },
-    server::{openings::Opening, response::Stats},
+    server::response::{ExplorerGame, ExplorerGamePlayer},
 };
 
 #[derive(Debug, Clone)]
@@ -92,104 +90,35 @@ pub fn prepare(entry: &[u8], filter: &PlayerFilter, limits: &PlayerLimits) -> Pr
     prepared
 }
 
-#[derive(Serialize, Debug, Clone)]
-pub struct PlayerGamePlayer {
-    pub name: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-    pub rating: i32,
-}
-
-#[serde_as]
-#[derive(Serialize, Debug, Clone)]
-pub struct PlayerGameResponse {
-    #[serde_as(as = "DisplayFromStr")]
-    pub id: GameId,
-    pub url: String,
-    #[serde_as(as = "Option<DisplayFromStr>")]
-    pub winner: Option<Color>,
-    #[serde_as(as = "DisplayFromStr")]
-    pub speed: Speed,
-    #[serde_as(as = "DisplayFromStr")]
-    pub mode: RatingMode,
-    pub white: PlayerGamePlayer,
-    pub black: PlayerGamePlayer,
-    pub year: u32,
-    #[serde_as(as = "DisplayFromStr")]
-    pub month: Month,
-}
-
-impl PlayerGameResponse {
-    pub fn new(game: &PlayerGame, name: &str) -> PlayerGameResponse {
-        let me = PlayerGamePlayer {
-            name: name.to_owned(),
-            title: game.player_title.clone(),
-            rating: i32::from(game.player_rating),
-        };
-        let opponent = PlayerGamePlayer {
-            name: game.opponent_name.clone(),
-            title: game.opponent_title.clone(),
-            rating: i32::from(game.opponent_rating),
-        };
-        let (white, black) = match game.color {
-            Color::White => (me, opponent),
-            Color::Black => (opponent, me),
-        };
-        PlayerGameResponse {
-            id: game.id,
-            url: format!("/game/{}", game.id),
-            winner: game.outcome.winner(),
-            speed: game.speed,
-            mode: game.mode,
-            white,
-            black,
-            year: u32::from(game.month.months_since_jan_1900() / 12) + 1900,
-            month: game.month,
-        }
-    }
-}
-
-#[serde_as]
-#[derive(Serialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct PlayerMove {
-    #[serde_as(as = "DisplayFromStr")]
-    pub uci: UciMove,
-    #[serde_as(as = "DisplayFromStr")]
-    pub san: SanPlus,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub average_opponent_rating: Option<i32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub performance: Option<i32>,
-    #[serde(flatten)]
-    pub stats: Stats,
-    pub game: Option<PlayerGameResponse>,
-    pub opening: Option<Opening>,
-}
-
-#[serde_as]
-#[derive(Serialize, Debug, Clone)]
-pub struct PlayerGameWithUci {
-    #[serde_as(as = "DisplayFromStr")]
-    pub uci: UciMove,
-    #[serde(flatten)]
-    pub game: PlayerGameResponse,
-}
-
-#[derive(Serialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct PlayerResponse {
-    pub opening: Option<Opening>,
-    pub queue_position: u64,
-    #[serde(flatten)]
-    pub total: Stats,
-    pub moves: Vec<PlayerMove>,
-    pub recent_games: Vec<PlayerGameWithUci>,
-}
-
-impl PlayerResponse {
-    pub fn total_games(&self) -> u64 {
-        self.total.white + self.total.draws + self.total.black
+/// A game of the player, as in the responses of the other databases.
+pub fn explorer_game(game: &PlayerGame, name: &str) -> ExplorerGame {
+    let me = ExplorerGamePlayer {
+        title: game.player_title.clone(),
+        name: name.to_owned(),
+        fide_id: None,
+        rating: Some(game.player_rating),
+    };
+    let opponent = ExplorerGamePlayer {
+        title: game.opponent_title.clone(),
+        name: game.opponent_name.clone(),
+        fide_id: None,
+        rating: Some(game.opponent_rating),
+    };
+    let (white, black) = match game.color {
+        Color::White => (me, opponent),
+        Color::Black => (opponent, me),
+    };
+    ExplorerGame {
+        id: Some(game.id),
+        url: format!("/game/{}", game.id),
+        winner: game.outcome.winner(),
+        speed: Some(game.speed),
+        mode: Some(game.mode),
+        black,
+        white,
+        year: u32::from(game.month.months_since_jan_1900() / 12) + 1900,
+        month: Some(game.month),
+        event: None,
     }
 }
 
@@ -198,7 +127,9 @@ mod tests {
     use shakmaty::KnownOutcome;
 
     use super::*;
-    use crate::packed::{CellKey, GameIndex, PlayerEntry, Rating, RatingModes};
+    use crate::packed::{
+        CellKey, GameIndex, Month, PlayerEntry, Rating, RatingMode, RatingModes, Speed,
+    };
 
     #[test]
     fn test_prepare() {
