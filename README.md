@@ -86,13 +86,15 @@ $B/explorer player --db /data/ssd/player/db \
 $B/explorer broadcasts --db /data/hdd/broadcasts/db/2026-11 \
     --bind 127.0.0.1:9005 --admin-bind 127.0.0.1:9105 \
     --cors \
-    --cache 1g \
+    --cache 5g \
     --blocking-threads 6
 ```
 
 Important options:
 
-* `--cache`: Block caches total only 24 GiB, so that most RAM is page cache.
+* `--cache`: Block caches total only 29 GiB, so that most RAM is page cache.
+  The small masters and broadcasts databases fit almost entirely (data
+  blocks 4.2 and 4.6 GiB uncompressed as of 2026-11).
   As long as meta data is cached, the page cache (compressed blocks) saves
   about as many disk reads per GiB as the block cache, survives restarts,
   and leaves room for a second lichess instance during the monthly switch.
