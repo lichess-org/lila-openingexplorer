@@ -105,6 +105,7 @@ pub struct PlayerGamePlayer {
 pub struct PlayerGameResponse {
     #[serde_as(as = "DisplayFromStr")]
     pub id: GameId,
+    pub url: String,
     #[serde_as(as = "Option<DisplayFromStr>")]
     pub winner: Option<Color>,
     #[serde_as(as = "DisplayFromStr")]
@@ -136,6 +137,7 @@ impl PlayerGameResponse {
         };
         PlayerGameResponse {
             id: game.id,
+            url: format!("/game/{}", game.id),
             winner: game.outcome.winner(),
             speed: game.speed,
             mode: game.mode,

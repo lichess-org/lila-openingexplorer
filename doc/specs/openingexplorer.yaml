@@ -24,17 +24,20 @@ tags:
       > [!important]
       > The hostname for these endpoints is `explorer.lichess.org` and not `lichess.org`.
 paths:
+  /lichess:
+    $ref: "./tags/openingexplorer/lichess.yaml"
+
   /masters:
     $ref: "./tags/openingexplorer/masters.yaml"
 
-  /lichess:
-    $ref: "./tags/openingexplorer/lichess.yaml"
+  /masters/pgn/{gameId}:
+    $ref: "./tags/openingexplorer/masters-pgn-gameId.yaml"
 
   /player:
     $ref: "./tags/openingexplorer/player.yaml"
 
-  /masters/pgn/{gameId}:
-    $ref: "./tags/openingexplorer/masters-pgn-gameId.yaml"
+  /broadcasts:
+    $ref: "./tags/openingexplorer/broadcasts.yaml"
 
 components:
   securitySchemes:

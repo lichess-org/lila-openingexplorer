@@ -254,7 +254,10 @@ pub fn convert(
                                 game_id,
                                 game.players.white.name,
                                 game.players.black.name,
-                                game.event.as_ref().expect("masters event").event,
+                                game.event
+                                    .as_ref()
+                                    .and_then(|event| event.event.as_deref())
+                                    .unwrap_or("?"),
                             )
                         });
                         continue;
