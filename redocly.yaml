@@ -1,5 +1,5 @@
 # Same rules as doc/redocly.yaml of https://github.com/lichess-org/api.
-# npx @redocly/cli@2.71.2 lint doc/specs/openingexplorer.yaml
+# npx @redocly/cli@2.87.0 lint doc/specs/openingexplorer.yaml
 extends:
   - recommended-strict
 

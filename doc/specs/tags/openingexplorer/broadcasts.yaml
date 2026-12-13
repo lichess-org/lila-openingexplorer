@@ -1,8 +1,11 @@
 get:
   operationId: openingExplorerBroadcasts
-  summary: Broadcast games
+  summary: Broadcast games (experimental)
   description: |
     **Endpoint: <https://explorer.lichess.org/broadcasts>**
+
+    > [!warning]
+    > Experimental: the database, parameters and responses may still change.
 
     Over-the-board games relayed by [Lichess broadcasts](https://lichess.org/broadcast).
 

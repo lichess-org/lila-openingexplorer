@@ -7,7 +7,7 @@ variants, and growing). Featuring:
 * `/lichess`, [rated games from Lichess itself](https://database.lichess.org/)
 * `/masters`, a database of master games
 * `/player`, an on-demand database of [openings by player](https://lichess.org/@/lichess/blog/announcing-the-personal-opening-explorer/YXMPxxMA)
-* `/broadcasts`, over-the-board games relayed by [Lichess broadcasts](https://lichess.org/broadcast)
+* `/broadcasts` (experimental), over-the-board games relayed by [Lichess broadcasts](https://lichess.org/broadcast)
 * [Curated opening names](https://github.com/lichess-org/chess-openings)
 
 ## API

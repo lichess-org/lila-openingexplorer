@@ -144,7 +144,7 @@ rules:
   security-defined: off
   operation-2xx-response: off
 EOF
-${REDOCLY:-npx --yes @redocly/cli@2.71.2} lint --config $A/redocly.yaml $A/responses.json
+${REDOCLY:-npx --yes @redocly/cli@2.87.0} lint --config $A/redocly.yaml $A/responses.json
 if grep -iq panic $W/lichess.log $W/masters.log $W/player.log $W/broadcasts.log; then
     echo "server panicked"; exit 1
 fi
