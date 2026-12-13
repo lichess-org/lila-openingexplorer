@@ -69,7 +69,7 @@ $B/explorer lichess --db /data/hdd/lichess/db/2026-11-v2 \
 $B/explorer masters --db /data/hdd/masters/db/2026-11 \
     --bind 127.0.0.1:9003 --admin-bind 127.0.0.1:9103 \
     --cors \
-    --cache 4g \
+    --cache 5g --direct-reads \
     --blocking-threads 12
 ```
 
@@ -86,19 +86,20 @@ $B/explorer player --db /data/ssd/player/db \
 $B/explorer broadcasts --db /data/hdd/broadcasts/db/2026-11 \
     --bind 127.0.0.1:9005 --admin-bind 127.0.0.1:9105 \
     --cors \
-    --cache 5g \
+    --cache 5g --direct-reads \
     --blocking-threads 6
 ```
 
 Important options:
 
-* `--cache`: Block caches total only 29 GiB, so that most RAM is page cache.
-  The small masters and broadcasts databases fit almost entirely (data
-  blocks 4.2 and 4.6 GiB uncompressed as of 2026-11).
+* `--cache`: Block caches total only 30 GiB, so that most RAM is page cache.
+  The small masters and broadcasts databases fit entirely (data blocks 4.2
+  and 4.6 GiB uncompressed as of 2026-11).
   As long as meta data is cached, the page cache (compressed blocks) saves
   about as many disk reads per GiB as the block cache, survives restarts,
   and leaves room for a second lichess instance during the monthly switch.
-  No `--direct-reads` to use page cache.
+  No `--direct-reads` for lichess to use page cache. Masters and
+  broadcasts fit their block caches, so page cache would only duplicate.
 * `--pin-metadata`: Loads and pins all index and filter blocks at startup
   (~1 min on the HDDs, 10.2 GiB as of 2026-11, growing with the number of
   games), so that a lookup needs at most one data block read. +30%
